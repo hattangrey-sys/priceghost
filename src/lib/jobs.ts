@@ -155,3 +155,13 @@ export async function purgeIfDue(): Promise<boolean> {
     return true;
   } catch (e) { console.error("[cron:purge]", e); return false; }
 }
+
+/**
+ * Work set off by visits. Render's free plan has no scheduled jobs and sleeps when nobody is there, so watched prices are
+ * looked at when someone visits. Hosts with a scheduler leave that to it.
+ */
+export async function housekeeping(): Promise<void> {
+  await purgeIfDue();
+  try { if (process.env.RENDER && (await rateLimit("check-watches", 1, 3600)).ok) await checkWatches(); }
+  catch (e) { console.error("[cron:check-watches]", e); }
+}

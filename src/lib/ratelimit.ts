@@ -20,6 +20,7 @@ export async function rateLimit(key: string, limit: number, windowSec: number): 
 export async function callerKey(userId?: string | null): Promise<string> {
   if (userId) return `u:${userId}`;
   const h = await headers();
-  const ip = h.get("x-real-ip") ?? h.get("x-forwarded-for")?.split(",")[0].trim() ?? "local";
+  // Render sits behind Cloudflare, which sets this itself. Elsewhere a visitor could make it up.
+  const ip = (process.env.RENDER && h.get("cf-connecting-ip")) || (h.get("x-real-ip") ?? h.get("x-forwarded-for")?.split(",")[0].trim() ?? "local");
   return `ip:${createHash("sha256").update(`${process.env.BETTER_AUTH_SECRET}:${ip}`).digest("hex").slice(0, 24)}`;
 }

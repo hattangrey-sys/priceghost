@@ -17,6 +17,20 @@
 
 Every variable is explained in `.env.example`. Set `SUPPORT_EMAIL` and `LEGAL_NAME`, which appear in the privacy policy and terms.
 
+## Easiest: free private test on Render
+
+`render.yaml` creates the site, the database and the secrets, and connects them. There's nothing to copy.
+
+1. Sign in at [dashboard.render.com](https://dashboard.render.com) with GitHub.
+2. Choose **New**, then **Blueprint**, and pick `priceghost`. Allow Render to see the repository if asked.
+3. Press the button to apply it, and wait for the build. Open the address ending in `.onrender.com`.
+
+Render's free limits make this suitable for a trial only:
+
+- The site [sleeps after 15 minutes](https://render.com/articles/do-render-apps-sleep-or-have-cold-starts) without visitors, and the next visit takes about a minute.
+- **The free database expires after 30 days**, then is deleted after 14 more unless it's upgraded.
+- There are no scheduled jobs. Watched prices are checked when someone visits, so nobody is alerted while the site is asleep.
+
 ## Free private test on Vercel
 
 This takes three settings. The build checks them, sets up the database and says in plain words what's wrong if anything is.

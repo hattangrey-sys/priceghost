@@ -7,6 +7,7 @@ describe("the site's own address", () => {
   it("prefers APP_URL, then Vercel's, then localhost", () => {
     expect(siteUrl({ APP_URL: "https://priceghost.ca/", VERCEL_PROJECT_PRODUCTION_URL: "x.vercel.app" })).toBe("https://priceghost.ca");
     expect(siteUrl({ APP_URL: "", VERCEL_PROJECT_PRODUCTION_URL: "x.vercel.app" })).toBe("https://x.vercel.app");
+    expect(siteUrl({ RENDER_EXTERNAL_URL: "https://priceghost.onrender.com" })).toBe("https://priceghost.onrender.com");
     expect(siteUrl({})).toBe("http://localhost:3000");
     expect(buildUrls({ VERCEL_URL: "x-abc.vercel.app" })).toEqual(["https://x-abc.vercel.app"]);
   });

@@ -38,7 +38,7 @@ function build() {
     } } },
     session: { expiresIn: 60 * 60 * 24 * 30, updateAge: 60 * 60 * 24 },
     rateLimit: { enabled: process.env.AUTH_RATE_LIMIT !== "0", storage: "database", window: 60, max: 60, customRules: { "/sign-in/email": { window: 60, max: 6 }, "/sign-up/email": { window: 3600, max: 10 }, "/request-password-reset": { window: 3600, max: 5 } } },
-    advanced: { useSecureCookies: env.appUrl.startsWith("https://") },
+    advanced: { useSecureCookies: env.appUrl.startsWith("https://"), ...(process.env.RENDER ? { ipAddress: { ipAddressHeaders: ["cf-connecting-ip", "x-forwarded-for"] } } : {}) },
     databaseHooks: {
       user: { create: { after: async (u) => {
         const code = (await cookies().catch(() => null))?.get("pg_ref")?.value;

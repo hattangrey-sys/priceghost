@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { db, schema as t } from "@/db";
 import { ingest } from "@/lib/catalog/ingest";
 import { findDeals, getProduct, search } from "@/lib/catalog/service";
-import { checkUnsubscribe, checkWatches, purge, purgeIfDue, unsubscribeToken } from "@/lib/jobs";
+import { checkUnsubscribe, checkWatches, housekeeping, purge, purgeIfDue, unsubscribeToken } from "@/lib/jobs";
 import { rateLimit } from "@/lib/ratelimit";
 import type { SourceProduct } from "@/lib/sources/types";
 
@@ -203,6 +203,15 @@ describe("watch job", () => {
     const list = await person(); const c = await qc900();
     await db.insert(t.watchItems).values({ userId: "u1", watchlistId: list, variantId: c.variantId, market: "CA", currency: "CAD", savedPrice: c.price, lastCheckedAt: new Date(Date.now() - 23.05 * 3600e3) });
     expect((await checkWatches()).due).toBe(1);
+  });
+  it("lets visits check watched prices only where there's no scheduler", async () => {
+    const list = await person(); const c = await qc900(), runs = () => db.$count(t.jobRuns, eq(t.jobRuns.job, "check-watches")), before = await runs();
+    await db.insert(t.watchItems).values({ userId: "u1", watchlistId: list, variantId: c.variantId, market: "CA", currency: "CAD", savedPrice: c.price });
+    await housekeeping(); expect(await runs()).toBe(before);
+    process.env.RENDER = "true";
+    try { await housekeeping(); await housekeeping(); } finally { delete process.env.RENDER; }
+    expect(await runs()).toBe(before + 1);
+    expect((await db.select().from(t.watchItems))[0].lastCheckStatus).toBe("ok");
   });
   it("respects the plan's interval", async () => {
     const list = await person(); const c = await qc900();
