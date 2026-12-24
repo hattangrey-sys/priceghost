@@ -67,13 +67,13 @@ Last checked 24 December 2026.
 | Accessibility | Automated checks pass on desktop and phone | No screen reader test |
 | Mobile | Every main page checked at 390 pixels | No physical phone or real camera |
 | User experience | Empty, error and loading states exist | Nobody outside the project has used it |
-| Reliability | Source failures show a message and never invented results. Refused calls are retried once | No hosting, monitoring or restored backup yet |
+| Reliability | Source failures show a message and never invented results. Refused calls are retried once. A Vercel build was rehearsed from a clean copy | Not deployed. No monitoring or restored backup yet |
 
 ## Test results
 
 | Check | Result |
 |---|---|
-| Unit and integration | 119 passed |
+| Unit and integration | 131 passed |
 | Browser, desktop and phone | 71 passed |
 | Types, lint, production build | Clean |
 

@@ -1,3 +1,4 @@
+import { devMailbox, emailConfigured } from "@/lib/email";
 import type { Metadata } from "next";
 import { desc, eq } from "drizzle-orm";
 import Link from "next/link";
@@ -24,7 +25,7 @@ export default async function Watchlist({ searchParams }: PageProps<"/watchlist"
   const total = await db.$count(t.watchItems, eq(t.watchItems.userId, v.id)), want = one((await searchParams).l), cur = lists.find((l) => l.id === want) ?? lists[0];
   return (
     <>
-      <PageHead title="Watchlist" aside={<ListTools current={cur} canDelete={lists.length > 1} />}>{total} of {v.limits.tracked} tracked. We check {v.plan === "plus" ? "every six hours" : "once a day"}{v.profile.emailAlerts ? (v.emailVerified ? " and email you when a price hits your target." : ". Confirm your email address to get alerts by email.") : " and show drops in your notifications."}</PageHead>
+      <PageHead title="Watchlist" aside={<ListTools current={cur} canDelete={lists.length > 1} />}>{total} of {v.limits.tracked} tracked. We check {v.plan === "plus" ? "every six hours" : "once a day"}{v.profile.emailAlerts && (emailConfigured() || devMailbox()) ? (v.emailVerified ? " and email you when a price hits your target." : ". Confirm your email address to get alerts by email.") : " and show drops in your notifications."}</PageHead>
       {lists.length > 1 && <nav aria-label="Watchlists" className="scroll-x -mx-5 mb-6 flex gap-1 border-b border-line px-5 md:mx-0 md:px-0">{lists.map((l) => <Link key={l.id} href={`/watchlist?l=${l.id}`} aria-current={l.id === cur.id ? "page" : undefined} className={cn("-mb-px flex min-h-11 shrink-0 items-center border-b-2 px-3", l.id === cur.id ? "border-accent" : "border-transparent text-muted hover:text-text")}>{l.name}</Link>)}</nav>}
       <Suspense key={cur.id} fallback={<Searching label="Checking today's prices"><Skeleton className="h-28" /><Skeleton className="mt-3 h-28" /></Searching>}><Items v={v} listId={cur.id} lists={lists} /></Suspense>
     </>

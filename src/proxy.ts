@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { siteUrl } from "@/lib/site";
 
 export function proxy(req: NextRequest) {
   const nonce = btoa(crypto.randomUUID());
   const dev = process.env.NODE_ENV === "development";
-  const https = (process.env.APP_URL ?? "").startsWith("https://");
+  const https = siteUrl().startsWith("https://");
   const fixture = process.env.FIXTURE_CATALOG_URL ? " http://localhost:*" : "";
   const csp = [
     "default-src 'self'", `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ""}`,

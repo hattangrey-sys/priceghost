@@ -9,12 +9,14 @@ import { cookies } from "next/headers";
 import { db, schema } from "@/db";
 import { emailConfigured, devMailbox, sendMail } from "./email";
 import { env } from "./env";
+import { buildUrls } from "./site";
 import { MAX_REFERRAL_BONUS, REFERRAL_BONUS } from "./plans";
 
 function build() {
   if (env.isProd && process.env.NEXT_PHASE !== "phase-production-build" && env.authSecret.length < 32) throw new Error("BETTER_AUTH_SECRET must be at least 32 characters.");
   return betterAuth({
     baseURL: env.appUrl,
+    trustedOrigins: buildUrls(),
     secret: env.authSecret || "development-only-secret-do-not-deploy",
     database: drizzleAdapter(db, { provider: "pg", schema: { ...schema, rateLimit: schema.rateLimit } }),
     emailAndPassword: {

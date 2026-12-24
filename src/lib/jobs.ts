@@ -10,6 +10,7 @@ import { track } from "./events";
 import { formatMoney } from "./money";
 import { PLANS, planFromSubscription } from "./plans";
 import { sendPush } from "./push";
+import { rateLimit } from "./ratelimit";
 import { feedProducts, openFeed } from "./sources/feed";
 import { feedConfigs, policy } from "./sources/registry";
 import type { Market } from "./sources/types";
@@ -35,6 +36,12 @@ export function checkUnsubscribe(userId: string, token: string) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * A check counts as due a little early. Free hosting starts a daily job at any minute of its hour, so two runs can be
+ * 23 hours apart, and waiting for a full 24 would skip every other day.
+ */
+const CHECK_EARLY = 0.9;
+
 /** Checks tracked prices that are due and tells people about real drops. */
 export const checkWatches = (opts: { limit?: number; force?: boolean } = {}) => record("check-watches", async () => {
   const rows = await db.select({ w: t.watchItems, productId: t.productVariants.productId, title: t.products.title, label: t.productVariants.label, p: t.profiles, s: t.subscriptions, email: t.user.email, verified: t.user.emailVerified })
@@ -42,7 +49,7 @@ export const checkWatches = (opts: { limit?: number; force?: boolean } = {}) => 
     .innerJoin(t.profiles, eq(t.profiles.userId, t.watchItems.userId)).innerJoin(t.user, eq(t.user.id, t.watchItems.userId)).leftJoin(t.subscriptions, eq(t.subscriptions.userId, t.watchItems.userId))
     .where(opts.force ? undefined : or(isNull(t.watchItems.lastCheckedAt), lt(t.watchItems.lastCheckedAt, sql`now() - interval '5 hours'`)))
     .orderBy(sql`${t.watchItems.lastCheckedAt} asc nulls first`).limit(opts.limit ?? 400);
-  const due = rows.filter((r) => opts.force || !r.w.lastCheckedAt || Date.now() - r.w.lastCheckedAt.getTime() >= PLANS[planFromSubscription(r.s ?? undefined)].checkHours * 3600e3 - 10 * 60e3);
+  const due = rows.filter((r) => opts.force || !r.w.lastCheckedAt || Date.now() - r.w.lastCheckedAt.getTime() >= PLANS[planFromSubscription(r.s ?? undefined)].checkHours * 3600e3 * CHECK_EARLY);
   let checked = 0, alerts = 0, unavailable = 0, failed = 0;
 
   for (const [market, group] of Map.groupBy(due, (r) => r.w.market as Market)) {
@@ -136,3 +143,15 @@ export const purge = () => record("purge", async () => {
   await db.delete(t.jobRuns).where(lt(t.jobRuns.createdAt, sql`now() - interval '60 days'`));
   return { pricesExpired: prices, listingsRemoved: removed, productsRemoved: products };
 });
+
+/**
+ * Clears expired prices at most once an hour, set off by visits. Sources limit how long we keep a price, and free
+ * hosting only runs the scheduled clean-up daily. Expired prices are never shown either way.
+ */
+export async function purgeIfDue(): Promise<boolean> {
+  try {
+    if (!(await rateLimit("purge", 1, 3600)).ok) return false;
+    await purge();
+    return true;
+  } catch (e) { console.error("[cron:purge]", e); return false; }
+}

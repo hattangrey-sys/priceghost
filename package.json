@@ -2,9 +2,11 @@
   "name": "priceghost",
   "version": "0.1.0",
   "private": true,
+  "engines": { "node": ">=22" },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:hosted": "tsx scripts/hosted-build.ts",
     "start": "next start",
     "lint": "eslint",
     "db:generate": "drizzle-kit generate",

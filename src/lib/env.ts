@@ -1,10 +1,11 @@
 import "server-only";
+import { siteUrl } from "./site";
 
 const bool = (v: string | undefined) => v === "1" || v === "true";
 
 export const env = {
   databaseUrl: process.env.DATABASE_URL ?? "",
-  appUrl: (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, ""),
+  appUrl: siteUrl(),
   authSecret: process.env.BETTER_AUTH_SECRET ?? "",
   cronSecret: process.env.CRON_SECRET ?? "",
   adminEmails: (process.env.ADMIN_EMAILS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),

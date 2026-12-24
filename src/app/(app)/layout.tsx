@@ -1,15 +1,18 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { Bell, UserRound } from "lucide-react";
 import Link from "next/link";
+import { after } from "next/server";
 import { Suspense } from "react";
 import { Wordmark, GhostMark } from "@/components/ghost/ghost";
 import { SearchBar } from "@/components/product/search-bar";
 import { MarketPicker } from "@/components/shell/market";
 import { BottomNav, SideNav, TopBar, TopSearch } from "@/components/shell/nav";
 import { db, schema as t } from "@/db";
+import { purgeIfDue } from "@/lib/jobs";
 import { getMarket, getViewer } from "@/lib/session";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  after(purgeIfDue);
   const v = await getViewer(), market = await getMarket();
   const unread = v ? await db.$count(t.notifications, and(eq(t.notifications.userId, v.id), isNull(t.notifications.readAt))) : 0;
   return (

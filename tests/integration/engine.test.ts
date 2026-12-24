@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { db, schema as t } from "@/db";
 import { ingest } from "@/lib/catalog/ingest";
 import { findDeals, getProduct, search } from "@/lib/catalog/service";
-import { checkUnsubscribe, checkWatches, purge, unsubscribeToken } from "@/lib/jobs";
+import { checkUnsubscribe, checkWatches, purge, purgeIfDue, unsubscribeToken } from "@/lib/jobs";
 import { rateLimit } from "@/lib/ratelimit";
 import type { SourceProduct } from "@/lib/sources/types";
 
@@ -199,6 +199,11 @@ describe("watch job", () => {
     await control({ mode: "down" }); await age();
     expect(await checkWatches({ force: true })).toMatchObject({ failed: 1, checked: 0 });
   });
+  it("checks every day when a daily job starts early", async () => {
+    const list = await person(); const c = await qc900();
+    await db.insert(t.watchItems).values({ userId: "u1", watchlistId: list, variantId: c.variantId, market: "CA", currency: "CAD", savedPrice: c.price, lastCheckedAt: new Date(Date.now() - 23.05 * 3600e3) });
+    expect((await checkWatches()).due).toBe(1);
+  });
   it("respects the plan's interval", async () => {
     const list = await person(); const c = await qc900();
     await db.insert(t.watchItems).values({ userId: "u1", watchlistId: list, variantId: c.variantId, market: "CA", currency: "CAD", savedPrice: c.price, lastCheckedAt: new Date(Date.now() - 7 * 3600e3) });
@@ -220,6 +225,12 @@ describe("retention and safety", () => {
     expect(await db.$count(t.listings)).toBe(0);
     const [p] = await db.select().from(t.products).where(eq(t.products.id, c.id));
     expect(p.title).toContain("QC-900"); expect(p.description).toBeNull();
+  });
+  it("clears expired prices when people visit, at most once an hour", async () => {
+    await qc900();
+    await db.update(t.listings).set({ verifiedAt: new Date(Date.now() - 3600e3) });
+    expect((await Promise.all([purgeIfDue(), purgeIfDue(), purgeIfDue()])).filter(Boolean)).toHaveLength(1);
+    expect(await db.$count(t.listings, sql`price is not null`)).toBe(0);
   });
   it("removes everything personal when an account goes", async () => {
     const list = await person(); const c = await qc900();

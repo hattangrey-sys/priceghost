@@ -17,7 +17,27 @@
 
 Every variable is explained in `.env.example`. Set `SUPPORT_EMAIL` and `LEGAL_NAME`, which appear in the privacy policy and terms.
 
-## Steps
+## Free private test on Vercel
+
+This takes three settings. The build checks them, sets up the database and says in plain words what's wrong if anything is.
+
+1. **Database.** Create a free project at [Neon](https://neon.tech), in AWS US East 1 (N. Virginia), where the app also runs. Press **Connect** and copy the connection string.
+2. **Import.** Open [vercel.com/new](https://vercel.com/new), sign in with GitHub and import `priceghost`. Leave the build settings alone.
+3. **Settings.** Before deploying, open **Environment Variables** and add these. Use a password generator for the last two, with letters and numbers only:
+
+   | Name | Value |
+   |---|---|
+   | `DATABASE_URL` | The Neon connection string, starting with `postgresql://` |
+   | `BETTER_AUTH_SECRET` | 40 random characters |
+   | `CRON_SECRET` | 40 different random characters |
+
+4. **Deploy**, then open the address ending in `.vercel.app`.
+
+`APP_URL` isn't needed until you add your own domain. Every push to `main` deploys again. Preview builds of other branches never change the database.
+
+If search says the store catalogue isn't answering, Shopify may not be able to read the app's own profile. To check, set `UCP_AGENT_PROFILE_URL` to Shopify's sample, `https://shopify.dev/ucp/agent-profiles/2026-08-25/valid-with-capabilities.json`, and redeploy.
+
+## Steps on any host
 
 1. Create the database and set `DATABASE_URL`, `APP_URL`, `BETTER_AUTH_SECRET` and `CRON_SECRET`.
 2. Run `npm run db:migrate` against it.
@@ -30,13 +50,15 @@ Never set `FIXTURE_CATALOG_URL` or `DEV_MAILBOX` in production.
 
 ## Scheduled jobs
 
-`vercel.json` sets these. Vercel sends `CRON_SECRET` by itself. Vercel's free plan runs a job at most once a day, which breaks the hourly jobs, so use a paid plan or another scheduler.
+`vercel.json` sets these, and Vercel sends `CRON_SECRET` by itself. Each runs once a day, which is the most [Vercel's free plan allows](https://vercel.com/docs/cron-jobs/usage-and-pricing).
 
-| Job | How often | If it stops |
-|---|---|---|
-| `/api/cron/check-watches` | Every 30 minutes. It only checks what's due | Alerts stop |
-| `/api/cron/purge` | Every hour | Prices are kept longer than sources allow |
-| `/api/cron/import-feeds` | Daily | Feed prices expire after 26 hours |
+| Job | Free plan | Paid plan, before a public launch | If it stops |
+|---|---|---|---|
+| `/api/cron/check-watches` | Daily | `*/30 * * * *`. It only checks what's due | Alerts stop |
+| `/api/cron/purge` | Daily, and at most hourly when people visit | `7 * * * *` | Prices are kept longer than sources allow. They still aren't shown |
+| `/api/cron/import-feeds` | Daily | Daily | Feed prices expire after 26 hours |
+
+**Move to a paid plan before selling Plus or earning commission.** Plus promises a check every six hours, which daily jobs can't do, and Vercel's free plan is for personal, non-commercial use.
 
 From another scheduler:
 
