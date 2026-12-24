@@ -6,14 +6,18 @@
 export type ListOffer = { store: string; storeName: string; price: number; shipping: number | null; listingId: string };
 export type ListItem = { id: string; quantity: number; offers: ListOffer[] };
 export type Plan = {
-  stores: { store: string; storeName: string; items: { id: string; quantity: number; price: number; listingId: string }[]; subtotal: number; shipping: number; shippingAssumed: boolean }[];
+  stores: { store: string; storeName: string; items: { id: string; quantity: number; price: number; listingId: string }[]; subtotal: number; shipping: number; shippingAssumed: boolean; /** The store's cart priced this exact basket. */ confirmed: boolean; /** Taken off by the store without a code. */ discount: number }[];
   itemsTotal: number; shippingTotal: number; total: number; assumedShipping: boolean;
 };
 export type Optimized = { best: Plan | null; fewestStores: Plan | null; naive: Plan | null; unavailable: string[]; truncated: boolean };
 
+/** What a store's own cart said about one exact basket. */
+export type KnownBasket = { gone: true } | { gone?: undefined; subtotal: number; discount: number; shipping: number | null };
+export const basketKey = (store: string, items: { listingId: string; quantity: number }[]) => `${store}|${items.map((i) => `${i.listingId}x${i.quantity}`).sort().join(",")}`;
+
 const MAX_STORES = 14;
 
-export function optimize(items: ListItem[], opts: { assumedShipping: number }): Optimized {
+export function optimize(items: ListItem[], opts: { assumedShipping: number; known?: Map<string, KnownBasket> }): Optimized {
   const unavailable = items.filter((i) => !i.offers.length).map((i) => i.id);
   const usable = items.filter((i) => i.offers.length);
   if (!usable.length) return { best: null, fewestStores: null, naive: null, unavailable, truncated: false };
@@ -40,16 +44,21 @@ export function optimize(items: ListItem[], opts: { assumedShipping: number }): 
       let pick: ListOffer | null = null;
       for (const o of it.offers) if (allowed.has(o.store) && (!pick || o.price < pick.price)) pick = o;
       if (!pick) return null;
-      const s = by.get(pick.store) ?? { store: pick.store, storeName: pick.storeName, items: [], subtotal: 0, shipping: 0, shippingAssumed: false, ship: [] };
+      const s = by.get(pick.store) ?? { store: pick.store, storeName: pick.storeName, items: [], subtotal: 0, shipping: 0, shippingAssumed: false, confirmed: false, discount: 0, ship: [] };
       s.items.push({ id: it.id, quantity: it.quantity, price: pick.price, listingId: pick.listingId });
       s.subtotal += pick.price * it.quantity;
       s.ship.push(pick.shipping);
       by.set(pick.store, s);
     }
+    let gone = false;
     const list = [...by.values()].map(({ ship, ...s }) => {
+      const cart = opts.known?.get(basketKey(s.store, s.items));
+      if (cart?.gone) gone = true;
+      else if (cart?.shipping != null) return { ...s, subtotal: cart.subtotal - cart.discount, discount: cart.discount, shipping: cart.shipping, shippingAssumed: false, confirmed: true };
       const known = ship.filter((x): x is number => x != null);
       return { ...s, shipping: known.length ? Math.max(...known) : opts.assumedShipping, shippingAssumed: known.length < ship.length };
     });
+    if (gone) return null;
     const itemsTotal = list.reduce((a, s) => a + s.subtotal, 0), shippingTotal = list.reduce((a, s) => a + s.shipping, 0);
     return { stores: list.sort((a, b) => b.subtotal - a.subtotal), itemsTotal, shippingTotal, total: itemsTotal + shippingTotal, assumedShipping: list.some((s) => s.shippingAssumed) };
   };

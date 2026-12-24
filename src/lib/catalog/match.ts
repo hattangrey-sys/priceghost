@@ -22,6 +22,22 @@ export function modelTokens(s: string): string[] {
   return tokens(s).filter((t) => /[a-z]/.test(t) && /\d/.test(t) && !UNIT.test(t) && t.length >= 2);
 }
 const unitTokens = (s: string) => tokens(s).filter((t) => UNIT.test(t));
+/**
+ * Whether a product states the measurement someone asked for. A 29.4V pack is no answer to "72V battery" and a 43 inch TV
+ * none to "55 inch". Only measurements where more isn't better: a 32GB laptop does answer "16GB".
+ */
+export function measured(query: string, text: string): "match" | "clash" | "unstated" {
+  const read = (s: string) => [...fold(s.replace(/[/|,]/g, " ")).matchAll(/(?<![\w.])(\d+(?:\.\d+)?)(v|inch|ml)\b/g)].map((m) => ({ n: Number(m[1]), unit: m[2] }));
+  const want = read(query), got = read(text);
+  let state: "match" | "unstated" = "unstated";
+  for (const w of want) {
+    const same = got.filter((g) => g.unit === w.unit);
+    if (!same.length) continue;
+    if (!same.some((g) => Math.abs(g.n - w.n) <= (w.unit === "inch" ? (w.n < 20 ? 0.7 : 1) : w.unit === "ml" ? 1 : 0))) return "clash";
+    state = "match";
+  }
+  return state;
+}
 const tierWords = (s: string) => new Set(tokens(s).filter((t) => TIER_WORDS.includes(t)));
 const bareNumbers = (s: string) => tokens(s).filter((t) => /^\d{1,4}$/.test(t));
 

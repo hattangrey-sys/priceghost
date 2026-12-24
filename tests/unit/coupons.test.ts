@@ -106,7 +106,7 @@ describe("final price", () => {
 });
 
 describe("store carts", () => {
-  const cart = (o: Partial<CartAnswer>): CartAnswer => ({ inStock: true, subtotal: 10000, currency: "CAD", automatic: [], codes: [], shipping: null, messages: [], ...o });
+  const cart = (o: Partial<CartAnswer>): CartAnswer => ({ inStock: true, lines: 1, subtotal: 10000, currency: "CAD", automatic: [], codes: [], shipping: null, messages: [], ...o });
   it("reads each kind of refusal", () => {
     const said = (code: string) => readCode(cart({ messages: [{ code, content: "x" }] }), "A").result;
     expect(["discount_code_expired", "discount_code_invalid", "discount_code_user_ineligible", "discount_code_user_not_logged_in", "discount_code_combination_disallowed"].map(said)).toEqual(["expired", "invalid", "ineligible", "sign_in", "no_combine"]);

@@ -1,4 +1,4 @@
-import { expect, openProduct, signUp, test } from "./helpers";
+import { cron, expect, openProduct, signUp, test } from "./helpers";
 
 test("the final price adds codes that worked, delivery and tax", async ({ page }) => {
   await openProduct(page, "Halden QC-900", /QC-900/);
@@ -45,15 +45,18 @@ test("a shared code is tried before anyone relies on it", async ({ page }) => {
 
 test("sellers show their evidence, and a cheaper one abroad is explained", async ({ page }) => {
   await openProduct(page, "Quillon SB-440", /SB-440/);
-  await expect(page.getByText("Liberty Gadgets asks $259.99, but it ships from outside Canada")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Exceptional Deal", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  // Its price is lower, but $45 delivery and a border crossing make it no bargain.
+  const abroad = page.getByRole("region", { name: "Where to buy" }).getByRole("listitem").filter({ hasText: "Liberty Gadgets" });
+  await expect(abroad).toContainText("$259.99"); await expect(abroad).toContainText("Ships from abroad"); await expect(abroad).not.toContainText("our pick");
   const row = page.getByRole("region", { name: "Where to buy" }).getByRole("listitem").filter({ hasText: "Northbound Audio" });
   await row.getByText("Verified retailer").click();
   await expect(row.getByText(/Winnipeg/)).toBeVisible();
 });
 
 test("the deals page shows proof, filters, and says what was left out", async ({ page }) => {
-  await page.goto("/deals?c=tvs");
+  expect((await cron("check-deals?dept=electronics")).status).toBe(200);
+  await page.goto("/deals?c=electronics");
   const top = page.getByRole("article").filter({ hasText: "SB-440" }).first();
   await expect(top).toContainText("30% less, saves $120.00", { timeout: 30_000 });
   await expect(top).toContainText("Regularly $399.99"); await expect(top).toContainText("Confirmed"); await expect(top).toContainText("Verified retailer");

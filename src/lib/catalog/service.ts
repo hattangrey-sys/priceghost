@@ -16,7 +16,7 @@ import { viewSeller, type SellerView } from "../trust/service";
 import { MARKETS, SourceError, type Condition, type Market, type SourceProduct } from "../sources/types";
 import type { Topic } from "./departments";
 import { completed, ingest, mapLimit, markComplete, type Shelf } from "./ingest";
-import { modelTokens, namedBrand, normalizeGtin, relateToQuery, tokens, type Relation } from "./match";
+import { measured, modelTokens, namedBrand, normalizeGtin, relateToQuery, tokens, type Relation } from "./match";
 import { parsePastedUrl, parseQuery, type ParsedQuery, type SortKey } from "./query";
 import { unitPrice } from "./facts";
 import { findTopic, phrase } from "./taxonomy";
@@ -389,7 +389,15 @@ export async function search(input: { q: string; market: Market; sort?: SortKey;
   const typed = mode === "text" && !input.topic && !!said;
   const unrelated = typed && all.length > 0 && all.every((c) => relateToQuery(said, `${c.title} ${c.brand ?? ""} ${c.variantLabel}`).coverage === 0);
   const named = !input.topic && !!said && (modelTokens(said).length > 0 || /\b\d+\b/.test(said) || !!namedBrand(said));
-  if (typed && named) all = all.filter((c) => relateToQuery(said, `${c.title} ${c.brand ?? ""} ${c.variantLabel}`).coverage > 0);
+  if (typed && named) {
+    const hits = all.filter((c) => relateToQuery(said, `${c.title} ${c.brand ?? ""} ${c.variantLabel}`).coverage > 0);
+    // Few parts name the machine they go in. Then the kind of part is still worth showing, and the page says fit isn't confirmed.
+    if (hits.length || !parsed.fits) all = hits;
+  }
+  if (mode === "text" && !input.topic) {
+    const by = Map.groupBy(all, (c) => measured(parsed.terms, `${c.title} ${c.variantLabel}`));
+    all = [...(by.get("match") ?? []), ...(by.get("unstated") ?? [])];
+  }
   let cards = unrelated && !topic?.id ? [] : all.filter((c) => c.price != null || c.usedFrom != null || !filters.stock);
   // A size someone asked for has to be the size on the card, or the price isn't for them.
   if (size) cards = cards.filter((c) => size.some((v) => tokens(c.variantLabel).includes(v.toLowerCase())));

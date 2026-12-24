@@ -62,7 +62,7 @@ const Cart = z.object({
   messages: z.array(z.object({ type: z.string().nullish(), code: z.string().nullish(), content: z.string().nullish() })).nullish(),
 });
 export type CartAnswer = {
-  inStock: boolean; subtotal: number; currency: string | null;
+  inStock: boolean; /** Different products that made it into the cart. */ lines: number; subtotal: number; currency: string | null;
   automatic: { title: string; amount: number }[];
   codes: { code: string; title: string; amount: number }[];
   shipping: { amount: number; title: string } | null;
@@ -70,11 +70,11 @@ export type CartAnswer = {
 };
 const PICKUP = /pick[\s-]?up|in[\s-]store|curbside|cueillette|ramassage|en magasin|local delivery/i;
 
-export async function priceCart(host: string, input: { variantId: string; market: Market; currency: string; region: Region; codes?: string[] }): Promise<CartAnswer> {
+export async function priceCart(host: string, input: { variantId?: string; /** Several products at once. */ lines?: { variantId: string; quantity: number }[]; market: Market; currency: string; region: Region; codes?: string[] }): Promise<CartAnswer> {
   const { region: r, codes = [] } = input;
   const address = { address_country: input.market, address_region: r.code, postal_code: r.postal };
   const raw = await call(host, "create_cart", { cart: {
-    line_items: [{ item: { id: input.variantId.split("?")[0] }, quantity: 1 }],
+    line_items: (input.lines ?? [{ variantId: input.variantId!, quantity: 1 }]).map((l) => ({ item: { id: l.variantId.split("?")[0] }, quantity: l.quantity })),
     context: { ...address, currency: input.currency },
     ...(codes.length ? { discounts: { codes } } : {}),
     fulfillment: { methods: [{ type: "shipping", destinations: [{ address_locality: r.city, ...address }] }] },
@@ -91,7 +91,7 @@ export async function priceCart(host: string, input: { variantId: string; market
   // A delivery promotion is listed with the others but takes nothing off the product, and the cart's own totals say so.
   const off = Math.abs(amount(c.totals, "items_discount") ?? 0) + Math.abs(amount(c.totals, "discount") ?? 0);
   return {
-    inStock: c.line_items.length > 0, subtotal: amount(c.totals, "subtotal") ?? 0, currency: c.currency ?? null,
+    inStock: c.line_items.length > 0, lines: c.line_items.length, subtotal: amount(c.totals, "subtotal") ?? 0, currency: c.currency ?? null,
     automatic: applied.filter((d) => !d.code && d.amount > 0 && off > 0).map((d) => ({ title: (d.title ?? "Store promotion").slice(0, 120), amount: d.amount })),
     codes: applied.filter((d) => d.code).map((d) => ({ code: d.code!, title: (d.title ?? d.code!).slice(0, 120), amount: d.amount })),
     shipping: options.sort((a, b) => a.amount - b.amount)[0] ?? null,

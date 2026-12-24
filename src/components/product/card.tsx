@@ -55,5 +55,5 @@ export function CardGrid({ cards, paying, className }: { cards: Card[]; paying?:
   return <div className={cn("stagger grid grid-cols-2 gap-x-4 gap-y-9 sm:gap-x-5 lg:grid-cols-3 xl:grid-cols-4", className)}>{cards.map((c, i) => <ProductCard key={c.id} card={c} i={i} paying={paying} eager={i < 4} />)}</div>;
 }
 export function CardRow({ cards }: { cards: Card[] }) {
-  return <div className="scroll-x stagger -mx-5 flex snap-x gap-4 px-5 pt-1 pb-2 md:-mx-8 md:px-8">{cards.map((c, i) => <div key={c.id} className="w-[44vw] max-w-56 min-w-40 shrink-0 snap-start scroll-ml-5"><ProductCard card={c} i={i} /></div>)}</div>;
+  return <div className="scroll-x stagger -mx-5 flex snap-x gap-4 px-5 pt-1 pb-2 md:-mx-8 md:px-8">{cards.map((c, i) => <div key={c.id} className="w-[44vw] max-w-56 min-w-40 shrink-0 snap-start scroll-ml-5 md:scroll-ml-8"><ProductCard card={c} i={i} /></div>)}</div>;
 }

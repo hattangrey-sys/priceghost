@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { desc, eq } from "drizzle-orm";
-import { ScanLine } from "lucide-react";
+import { MessageCircle, ScanLine } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Afterimage } from "@/components/ghost/afterimage";
@@ -27,7 +27,7 @@ export default async function Home({ searchParams }: PageProps<"/home">) {
       {one((await searchParams).gone) && <Notice tone="warn" className="mb-6">That offer has expired, so we didn&apos;t send you there. Search again for the current price.</Notice>}
       {v && !v.profile.onboardedAt && <Notice className="mb-6"><Link href="/onboarding" className="link">Finish setting up</Link> so deals and prices match what you shop for.</Notice>}
       <div className="max-w-3xl pt-2 sm:pt-6"><h1 className="mb-6 text-[2rem] sm:text-[2.75rem]">What are you about to buy?</h1><Suspense><SearchBar big paying id="home-q" /></Suspense>
-        <div className="mt-5 flex flex-wrap gap-2"><ButtonLink href="/scan" size="sm"><ScanLine size={16} />Scan a barcode or photo</ButtonLink>{(mine.length ? mine : DEPARTMENTS).slice(0, 5).map((c) => <ButtonLink key={c.slug} href={`/explore/${c.slug}`} size="sm" variant="quiet">{c.label}</ButtonLink>)}<ButtonLink href="/explore" size="sm" variant="quiet">All departments</ButtonLink></div></div>
+        <div className="mt-5 flex flex-wrap gap-2"><ButtonLink href="/scan" size="sm"><ScanLine size={16} />Scan a barcode or photo</ButtonLink><ButtonLink href="/assistant" size="sm" className="md:hidden"><MessageCircle size={16} />Ask</ButtonLink>{(mine.length ? mine : DEPARTMENTS).slice(0, 5).map((c) => <ButtonLink key={c.slug} href={`/explore/${c.slug}`} size="sm" variant="quiet">{c.label}</ButtonLink>)}<ButtonLink href="/explore" size="sm" variant="quiet">All departments</ButtonLink></div></div>
       {v && <Suspense fallback={<Section title="Your watchlist" className="mt-16"><Skeleton className="h-28" /></Section>}><Watching v={v} market={market} /></Suspense>}
       {v?.profile.personalize && <Suspense><Recent v={v} market={market} /></Suspense>}
       <Section title={mine.length ? "Real deals in your departments" : "Real deals right now"} className="mt-16" aside={<Link href="/deals" className="link">All deals</Link>}><Suspense fallback={<CardGridSkeleton n={4} />}><Picks market={market} depts={mine.map((c) => c.slug)} /></Suspense></Section>

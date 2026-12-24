@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEPARTMENTS, TOPICS, departmentOf, departmentOfCategory, topicKey } from "@/lib/catalog/departments";
 import { factsFor, unitPrice } from "@/lib/catalog/facts";
-import { conflict } from "@/lib/catalog/match";
+import { conflict, measured } from "@/lib/catalog/match";
 import { parseQuery } from "@/lib/catalog/query";
 import { category, children, findTopic, path, topicOfCategory } from "@/lib/catalog/taxonomy";
 
@@ -63,4 +63,8 @@ describe("price per amount", () => {
 describe("versions that must not be merged", () => {
   it.each([["E Ride Pro SS 60V", "E Ride Pro SS 72V", "size"], ["Trek Rail 9.8 2023", "Trek Rail 9.8 2025", "year"], ["Milwaukee 2904-20 Hammer Drill (Tool Only)", "Milwaukee 2904 Hammer Drill Kit", "kit"], ["Orijen Original Dog Food 2 kg", "Orijen Original Dog Food 11.4 kg", "size"]])("%s / %s", (a, b, why) => expect(conflict(a, b)).toMatch(why));
   it("the same thing written twice still matches", () => { expect(conflict("Orijen Original 11.4kg", "ORIJEN Original Dry Dog Food 11.4 kg")).toBeNull(); expect(conflict("Trek Rail 9.8", "Trek Rail 9.8 2025")).toBeNull(); });
+});
+
+describe("a measurement someone asked for", () => {
+  it.each([["72V battery", "AERDU 7S4P Battery Pack, 29.4V 18650", "clash"], ["72V battery", "79Bike 72V 35Ah Battery", "match"], ["72V battery", "Battery for 60V/72V bikes", "match"], ["72V battery", "Chi battery", "unstated"], ["55 inch tv", 'Vantry 43" 4K TV', "clash"], ["15 inch laptop", 'Fennick Note 15.6"', "match"], ["14 inch laptop", 'Fennick 13"', "clash"], ["perfume 100ml", "Eau de Parfum 50 ml", "clash"], ["laptop 16GB", "Laptop 32GB", "unstated"], ["mouse", "Mouse 5V", "unstated"]] as const)("%s / %s is a %s", (q, t, r) => expect(measured(q, t)).toBe(r));
 });

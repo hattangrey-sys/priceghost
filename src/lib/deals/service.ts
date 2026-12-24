@@ -107,12 +107,15 @@ export async function dueTopics(market: Market, n: number, dept?: string): Promi
 }
 export async function scanNext(market: Market, opts: { max?: number; ms?: number; dept?: string; region?: Region } = {}): Promise<Record<string, number>> {
   const until = Date.now() + (opts.ms ?? 45_000), out: Record<string, number> = {};
-  for (const topic of await dueTopics(market, opts.max ?? 6, opts.dept)) {
-    if (Date.now() > until) break;
+  const due = await dueTopics(market, opts.max ?? 6, opts.dept);
+  let stop = false;
+  // Two at a time leaves the catalogue room to answer people who are searching.
+  const work = async () => { for (let topic = due.shift(); topic && !stop && Date.now() < until; topic = due.shift()) {
     const d = await scanTopic(market, topic, { region: opts.region, background: true }).catch((e) => { console.error("[scan]", topicKey(topic), e); return null; });
-    if (!d || d.problem) break; // our source is busy or down, so leave it alone for now
+    if (!d || d.problem) { stop = true; break; } // our source is busy or down, so leave it alone for now
     out[topicKey(topic)] = d.deals.length + d.unconfirmed.length;
-  }
+  } };
+  await Promise.all([work(), work()]);
   return out;
 }
 

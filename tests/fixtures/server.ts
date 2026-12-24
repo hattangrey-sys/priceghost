@@ -15,7 +15,11 @@ let mode: "ok" | "down" | "limited" = "ok";
 const codeFate = new Map<string, FxCode["refuse"] | "ok">(), sold = new Set<string>(), cartPrice = new Map<string, number>(), shopMode = new Map<string, "down" | "none" | "refuse">(), answers = new Map<string, string>();
 let log: { shop: string; tool: string }[] = [], carts = new Set<string>();
 
-type Args = { cart?: { line_items: { item: { id: string } }[]; discounts?: { codes: string[] } }; id?: string };
+/** Where each invented product sits in Shopify's product taxonomy. */
+const TAX: Record<string, string> = { hp1: "el-2-2-7-1", hp2: "el-2-2-7-1", hp3: "el-2-2-7-1", hp4: "el-2-2-7-1-3", lp1: "el-6-6", lp2: "el-6-6", lp3: "el-6-6", mn1: "el-17-1", mn2: "el-17-1", tv1: "el-17-4", tv2: "el-17-4", sd1: "el-7-9-14-9", sh1: "aa-8-1", sh2: "aa-8-3", od1: "lb-1-15", kt1: "hg-11-7-4-3", kt2: "hg-11-7-4-3",
+  hm1: "hg-9-10-5", ty1: "tg-5-7", gm1: "el-7-9-12-11", gm2: "el-19", ph1: "el-4-8-5", ph2: "el-4-8-5", solo: "hb-2-3-1-4", sp1: "el-2-2-10-6", sp2: "el-2-2-10-6", sp3: "el-2-3-10-2" };
+
+type Args = { cart?: { line_items: { item: { id: string }; quantity?: number }[]; discounts?: { codes: string[] } }; id?: string };
 /** One shop's own endpoint, copying what real Shopify stores answered in December 2026. */
 function storeTool(domain: string, tool: string, a: Args): object | null {
   const si = SHOPS.findIndex((x) => x.domain === domain), shop = SHOPS[si];
@@ -23,10 +27,13 @@ function storeTool(domain: string, tool: string, a: Args): object | null {
   if (tool === "ask_business") return { answer: { plain: answers.get(domain) ?? shop.answer ?? "The store's information does not list any current offers." } };
   if (tool === "cancel_cart") { carts.delete(a.id!); return { id: a.id }; }
   if (tool !== "create_cart") return null;
-  const id = `gid://fixture/Cart/${log.length}`, [pid, vi, sh] = (a.cart!.line_items[0].item.id.split("/").pop() ?? "").split("-"), of = PRODUCTS.find((p) => p.id === pid)?.variants[Number(vi)]?.offers.find((x) => x.shop === Number(sh)), key = `${pid}:${vi}:${sh}`;
+  const id = `gid://fixture/Cart/${log.length}`, lines = a.cart!.line_items.map((l) => {
+    const [pid, vi, sh] = (l.item.id.split("/").pop() ?? "").split("-"), of = PRODUCTS.find((p) => p.id === pid)?.variants[Number(vi)]?.offers.find((x) => x.shop === Number(sh)), key = `${pid}:${vi}:${sh}`;
+    return !of || sold.has(key) || of.stock === false ? null : { of, quantity: l.quantity ?? 1, price: cartPrice.get(key) ?? overrides.get(key) ?? of.price };
+  }).filter((x) => x !== null), of = lines[0]?.of;
   carts.add(id);
-  if (!of || sold.has(key) || of.stock === false) return { id, line_items: [], totals: [], messages: [{ type: "warning", code: "merchandise_out_of_stock", content: "This product is sold out" }] };
-  const price = cartPrice.get(key) ?? overrides.get(key) ?? of.price, messages: object[] = [], applied: { code: string; title: string; amount: number }[] = [];
+  if (!of) return { id, line_items: [], totals: [], messages: [{ type: "warning", code: "merchandise_out_of_stock", content: "This product is sold out" }] };
+  const price = lines.reduce((n, l) => n + l.price * l.quantity, 0), messages: object[] = [], applied: { code: string; title: string; amount: number }[] = [];
   let free = false, stacking = true;
   for (const code of a.cart!.discounts?.codes ?? []) {
     const c = shop.codes?.[code.toUpperCase()], fate = codeFate.get(code) ?? c?.refuse ?? "ok";
@@ -36,7 +43,7 @@ function storeTool(domain: string, tool: string, a: Args): object | null {
     applied.push({ code, title: code, amount: c.percent ? Math.round((price * c.percent) / 100) : c.off ?? 0 });
   }
   const off = applied.reduce((n, d) => n + d.amount, 0), ship = shop.ship, fee = !ship ? null : free || (ship.freeOver && price >= ship.freeOver) ? 0 : ship.fee;
-  return { id, currency: "CAD", line_items: [{ quantity: 1 }], discounts: { applied }, messages,
+  return { id, currency: "CAD", line_items: lines.map(({ quantity }) => ({ quantity })), discounts: { applied }, messages,
     totals: [{ type: "subtotal", amount: price }, { type: "discount", amount: -off }, { type: "tax", amount: 0 }, { type: "total", amount: price - off + (fee ?? 0) }],
     fulfillment: { methods: [{ type: "shipping", groups: [{ options: [{ title: "Pickup in store", totals: [{ type: "total", amount: 0 }] }, ...(fee == null ? [] : [{ title: "Standard shipping", totals: [{ type: "total", amount: fee }] }, { title: "Express", totals: [{ type: "total", amount: fee + 1500 }] }])] }] }] } };
 }
@@ -122,17 +129,25 @@ http.createServer(async (req, res) => {
     return send(200, out ? { jsonrpc: "2.0", id: body.id, result: { structuredContent: out } } : { jsonrpc: "2.0", id: body.id, error: { code: -32602, message: "Invalid params", data: `Tool not found: ${name}` } });
   }
   const c = a.catalog, near = !!c.filters?.ships_from?.length;
-  let found: FxProduct[] = [];
+  let found: FxProduct[] = [], page: object | undefined;
+  // Real stores' colours and sizes come back on the matching version of the product. Who it's for isn't an option, so it's skipped here.
+  const asked: { name: string; values: string[] }[] = (c.filters?.attributes ?? []).filter((x: { name: string }) => x.name !== "Target gender");
+  const fits = (v: Ucp["variants"][number]) => asked.every((x) => v.options.some((o) => o.name === x.name && x.values.some((y) => y.toLowerCase() === String(o.label).toLowerCase())));
   if (name === "search_catalog") {
     if (c.like?.length && !c.query) found = PRODUCTS.filter((p) => p.glyph === "headphones");
     else {
-      const q = words(c.query ?? "");
+      const q = words(c.query ?? ""), cats: string[] | undefined = c.filters?.categories;
+      if (cats?.some((x) => typeof x !== "string")) return send(200, { jsonrpc: "2.0", id: body.id, error: { code: -32602, message: "Invalid params: categories must be strings" } });
+      const inside = (p: FxProduct) => !cats || cats.some((id) => TAX[p.id] === id || TAX[p.id]?.startsWith(`${id}-`));
       const digits = (c.query ?? "").replace(/\D/g, "");
       found = PRODUCTS.map((p) => { const t = words(`${p.title} ${p.brand} ${p.cat}`); return { p, s: q.filter((w) => t.some((x) => x.startsWith(w) || w.startsWith(x) && x.length > 3)).length + (digits.length >= 12 && p.variants.some((v) => v.barcode === digits) ? 99 : 0) }; })
-        .filter((x) => x.s >= Math.max(1, Math.ceil(q.length * 0.4))).sort((x, y) => y.s - x.s).map((x) => x.p);
+        .filter((x) => inside(x.p) && (cats || x.s >= Math.max(1, Math.ceil(q.length * 0.4)))).sort((x, y) => y.s - x.s).map((x) => x.p);
     }
     const { min = 0, max = Infinity } = c.filters?.price ?? {};
-    found = found.filter((p) => toUcp(p).variants.some((v) => v.price.amount >= min && v.price.amount <= max)).slice(0, Math.min(c.pagination?.limit ?? 10, 10));
+    found = found.filter((p) => toUcp(p).variants.some((v) => v.price.amount >= min && v.price.amount <= max) && toUcp(p).variants.some((v) => fits(v)));
+    const at = Number(c.pagination?.cursor ?? 0), n = Math.min(c.pagination?.limit ?? 10, 10), all = Math.min(found.length, 20);
+    found = found.slice(at, Math.min(at + n, all));
+    page = { has_next_page: at + n < all, total_count: all, ...(at + n < all ? { cursor: String(at + n) } : {}) };
   } else if (name === "lookup_catalog" || name === "get_product") {
     const ids: string[] = c.ids ?? [c.id];
     found = PRODUCTS.filter((p) => ids.some((id) => id === `gid://fixture/p/${p.id}` || toUcp(p).variants.some((v) => v.id === id || id === `gid://shopify/ProductVariant/${v.url.split("variant=")[1]}`)));
@@ -140,6 +155,6 @@ http.createServer(async (req, res) => {
   const here = (u: Ucp): Ucp => (near ? { ...u, variants: u.variants.filter((v) => !v.abroad) } : u);
   const structuredContent = name === "get_product"
     ? { product: found[0] ? here(detail(toUcp(found[0]), c.selected)) : undefined, messages: found[0] ? [] : [{ type: "info", code: "not_found", content: c.id }] }
-    : { products: found.map((p) => { const u = toUcp(p); return featured(u, u.variants.find((v) => c.ids?.some((id: string) => id.endsWith(`/${v.url.split("variant=")[1]}`)))?.id ?? c.ids?.[0]); }) };
+    : { ...(page ? { pagination: page } : {}), products: found.map((p) => { const u = toUcp(p); return featured(u, (asked.length ? u.variants.find((v) => fits(v) && v.availability.available) : undefined)?.id ?? u.variants.find((v) => c.ids?.some((id: string) => id.endsWith(`/${v.url.split("variant=")[1]}`)))?.id ?? c.ids?.[0]); }) };
   send(200, { jsonrpc: "2.0", id: body.id, result: { structuredContent } });
 }).listen(port, () => console.log(`Fixture catalogue on ${base}`));

@@ -47,7 +47,7 @@ function Coupon({ c, plan, status, money, variantId }: { c: CouponView; plan: St
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {c.code && <CopyCode code={c.code} dead={status.dead} />}
-          {!status.dead && <a href={`/go/${plan.offer.id}`} target="_blank" rel="nofollow noopener sponsored" aria-label={`Go to ${name}`} className={buttonClass({}, "")}>Go to store<ExternalLink size={16} aria-hidden="true" /></a>}
+          {!status.dead && <a href={`/go/${plan.offer.id}`} target="_blank" rel="nofollow noopener sponsored" className={buttonClass({}, "")}>Go to store<span className="sr-only">, {name}</span><ExternalLink size={16} aria-hidden="true" /></a>}
         </div>
       </div>
       {c.code && c.level !== 5 && <div className="mt-2"><CouponVote couponId={c.id} variantId={variantId} listingId={plan.offer.id} code={c.code} /></div>}

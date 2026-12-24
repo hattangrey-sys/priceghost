@@ -11,7 +11,7 @@ const audit = async (page: Page, name: string) => {
   expect.soft(violations.map((v) => `${name}: ${v.id} ${v.nodes.slice(0, 3).map((n) => n.target.join(" ") + " " + (n.any[0]?.message ?? "")).join(" | ")}`)).toEqual([]);
   expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${name}: sideways scroll`).toBeLessThanOrEqual(0);
 };
-const open = ["/", "/home", "/explore", "/search?q=headphones", "/deals", "/scan", "/plus", "/how-it-works", "/help", "/privacy", "/terms", "/login", "/signup", "/forgot"];
+const open = ["/", "/home", "/explore", "/explore/shoes", "/explore/electronics/laptops", "/search?q=headphones", "/deals", "/scan", "/plus", "/how-it-works", "/help", "/privacy", "/terms", "/login", "/signup", "/forgot"];
 for (const p of open) test(`${p} is accessible`, async ({ page }) => { await page.goto(p); await audit(page, p); });
 test("the product page and its dialogs are accessible", async ({ page }) => {
   await signUp(page);

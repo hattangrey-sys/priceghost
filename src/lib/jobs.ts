@@ -160,9 +160,9 @@ export const purge = () => record("purge", async () => {
 });
 
 /** Loads affiliate coupon feeds, looks again at deals and codes we've shown, works through reports, then looks for new deals. */
-export const checkDeals = (opts: { ms?: number } = {}) => record("check-deals", async () => {
+export const checkDeals = (opts: { ms?: number; dept?: string } = {}) => record("check-deals", async () => {
   const networks = await importNetworks("CA"), reports = await workReports(), rechecked = await recheckDeals();
-  const region = regionOf("CA", DEFAULT_REGION.CA), found = await scanNext("CA", { max: 40, ms: opts.ms ?? 30_000, region });
+  const region = regionOf("CA", DEFAULT_REGION.CA), found = await scanNext("CA", { max: 80, ms: opts.ms ?? 120_000, dept: opts.dept, region });
   const top = await loadDeals("CA", [], { region }), codes = await hunt([...top.deals, ...top.unconfirmed].map((d) => d.card), "CA", region, 6);
   return { networks, reports, rechecked, found, codes };
 });

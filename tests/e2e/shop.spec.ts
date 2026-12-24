@@ -1,11 +1,11 @@
-import { expect, openProduct, test } from "./helpers";
+import { cron, expect, openProduct, test } from "./helpers";
 
 test("a budget in the search is understood, and accessories are left out", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("searchbox").fill("noise cancelling headphones under $300");
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await page.waitForURL(/\/search\?q=/);
-  await expect(page.getByText("Read from your search: under $300")).toBeVisible();
+  await expect(page.getByText("Showing under $300")).toBeVisible();
   const cards = page.getByRole("article");
   await expect(cards.filter({ hasText: "QC-700" })).toBeVisible();
   await expect(cards.filter({ hasText: "QC-900 Wireless" })).toHaveCount(0);
@@ -111,6 +111,7 @@ test("nothing found is said plainly", async ({ page }) => {
 });
 
 test("deals only show prices that score well", async ({ page }) => {
+  expect((await cron("check-deals?dept=electronics")).status).toBe(200);
   await page.goto("/deals");
   const cards = page.getByRole("article");
   await expect(cards.first()).toBeVisible();

@@ -15,6 +15,7 @@ test("watching a price, getting an alert, and turning emails off", async ({ page
   // Price falls at the store, then the background job runs.
   await control({ prices: { "mn2:0:6": 59999 } });
   await sql("update listings set verified_at = now() - interval '1 day' where title like 'Vantry Studio%'");
+  await sql("update cart_quotes set checked_at = now() - interval '1 day' where listing_id in (select id from listings where title like 'Vantry Studio%')");
   await sql("update watch_items set last_checked_at = now() - interval '2 days'");
   expect((await cron("check-watches")).status).toBe(200);
   await page.goto("/notifications");
@@ -97,11 +98,11 @@ test("a Ghost List finds the cheapest basket", async ({ page }) => {
   await page.getByRole("dialog").getByRole("button", { name: "Flight kit" }).click();
   await page.getByRole("button", { name: "Open list" }).click();
   await expect(page.getByText("Cheapest way to buy it all: one store")).toBeVisible();
-  // $329.99 + $29.99 + one assumed $12 shipment beats splitting to save $5 on the case.
-  await expect(page.getByText("$371.98").first()).toBeVisible();
-  await expect(page.getByText(/we assumed \$12.00/)).toBeVisible();
+  // The case alone costs $9.95 to send, but this store's cart sends the pair free. That beats splitting to save $5 on the case.
+  await expect(page.getByText("$359.98").first()).toBeVisible();
+  await expect(page.getByText(/Confirmed in the store's own cart for delivery to Ontario/)).toBeVisible();
   await page.getByRole("group", { name: /Quantity of Carrying/ }).getByRole("button", { name: "One more" }).click();
-  await expect(page.getByText("$401.97").first()).toBeVisible();
+  await expect(page.getByText("$389.97").first()).toBeVisible();
 });
 
 test("people can't open each other's lists", async ({ page, browser }) => {

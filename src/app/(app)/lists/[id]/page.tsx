@@ -11,16 +11,24 @@ import { buttonClass, ButtonLink } from "@/components/ui/button";
 import { EmptyState, Notice, Searching, Skeleton } from "@/components/ui/states";
 import { db, schema as t } from "@/db";
 import { mapLimit } from "@/lib/catalog/ingest";
-import { getProduct, refreshProducts } from "@/lib/catalog/service";
+import { getProduct, refreshProducts, type Offer } from "@/lib/catalog/service";
 import { track } from "@/lib/events";
-import { optimize, type ListItem, type Plan } from "@/lib/intel/lists";
+import { planList } from "@/lib/deals/basket";
+import type { ListItem, Plan } from "@/lib/intel/lists";
 import { formatMoney } from "@/lib/money";
-import { getMarket, requireViewer } from "@/lib/session";
+import { getMarket, getRegion, requireViewer } from "@/lib/session";
 import type { Market } from "@/lib/sources/types";
 import { EditList, Quantity } from "./tools";
 export const metadata: Metadata = { title: "Ghost List" };
 /** Used only where a store hides its shipping cost, and always labelled as our estimate. */
 const ASSUMED = 1200;
+
+/** Stores we'd suggest. One we can't place, or one abroad, is only used when nobody here sells the thing. */
+function sound(offers: Offer[]): Offer[] {
+  const ok = offers.filter((o) => o.price != null && !o.suspicious && o.freshness === "current" && o.matchType === "exact" && o.availability !== "out_of_stock" && (o.condition === "new" || o.condition === "unknown") && o.seller.risk !== "elevated" && o.seller.risk !== "counterfeit");
+  const here = ok.filter((o) => o.seller.origin === "domestic");
+  return here.length ? here : ok;
+}
 
 export default async function ListPage({ params }: PageProps<"/lists/[id]">) {
   const { id } = await params, v = await requireViewer(`/lists/${id}`);
@@ -33,8 +41,8 @@ async function Body({ listId, market }: { listId: string; market: Market }) {
   if (!rows.length) return <EmptyState title="This list is empty" action={<ButtonLink href="/explore" variant="primary">Find products</ButtonLink>}><p>Open any product and choose Add to list.</p></EmptyState>;
   const problem = await refreshProducts([...new Set(rows.map((r) => r.pid))], market, rows.map((r) => r.i.variantId));
   const items = (await mapLimit(rows, 6, async (r) => ({ ...r, p: await getProduct(r.pid, market, { variantId: r.i.variantId, refresh: false }) }))).filter((r) => r.p && r.p.variant.id === r.i.variantId).map((r) => ({ ...r, p: r.p! }));
-  const input: ListItem[] = items.map(({ i, p }) => ({ id: i.id, quantity: i.quantity, offers: p.variant.offers.filter((o) => o.price != null && !o.suspicious && o.freshness === "current" && o.matchType === "exact" && o.availability !== "out_of_stock" && (o.condition === "new" || o.condition === "unknown")).map((o) => ({ store: o.retailer.domain, storeName: o.retailer.name, price: o.price!, shipping: o.shipping, listingId: o.id })) }));
-  const r = optimize(input, { assumedShipping: ASSUMED }), money = (n: number) => formatMoney(n, items[0]?.p.currency ?? "CAD"), name = (x: string) => items.find((y) => y.i.id === x)!.p.title, saves = r.best && r.naive ? r.naive.total - r.best.total : 0, simpler = r.fewestStores && r.best && r.fewestStores.stores.length < r.best.stores.length ? r.fewestStores : null;
+  const input: ListItem[] = items.map(({ i, p }) => ({ id: i.id, quantity: i.quantity, offers: sound(p.variant.offers).map((o) => ({ store: o.retailer.domain, storeName: o.retailer.name, price: o.price!, shipping: o.shipping, listingId: o.id })) }));
+  const region = await getRegion(), r = await planList(input, market, region, ASSUMED), money = (n: number) => formatMoney(n, items[0]?.p.currency ?? "CAD"), name = (x: string) => items.find((y) => y.i.id === x)!.p.title, saves = r.best && r.naive ? r.naive.total - r.best.total : 0, simpler = r.fewestStores && r.best && r.fewestStores.stores.length < r.best.stores.length ? r.fewestStores : null;
   track("list_optimize", { items: rows.length, stores: r.best?.stores.length ?? 0 });
   return (
     <>
@@ -44,6 +52,7 @@ async function Body({ listId, market }: { listId: string; market: Market }) {
         <p className="mt-6 text-5xl sm:text-6xl"><Afterimage now={money(r.best.total)} before={saves > 0 ? money(r.naive!.total) : null} /></p>
         <p className="mt-4 text-soft">{money(r.best.itemsTotal)} for products and {money(r.best.shippingTotal)} for shipping.{saves > 0 && <> That&apos;s <strong className="font-medium text-accent">{money(saves)} less</strong> than buying each item wherever it&apos;s cheapest, because you pay shipping fewer times.</>}</p>
         {r.best.assumedShipping && <p className="mt-2 text-sm text-warn">Some stores don&apos;t publish shipping, so we assumed {money(ASSUMED)} for each of them. The real total will differ.</p>}
+        <p className="mt-2 text-sm text-muted">{r.best.stores.every((s) => s.confirmed) ? `Confirmed in ${r.best.stores.length === 1 ? "the store's own cart" : "the stores' own carts"} for delivery to ${region.name}. Tax is extra.` : "We couldn't confirm every basket in the store's own cart, so check the total before you pay. Tax is extra."}</p>
         {simpler && <p className="mt-2 text-sm text-muted">Prefer fewer packages? {simpler.stores.length === 1 ? `${simpler.stores[0].storeName} has everything` : `${simpler.stores.length} stores can cover it`} for {money(simpler.total)}, {money(simpler.total - r.best.total)} more.</p>}
         <StorePlan plan={r.best} money={money} name={name} />
       </div>}
@@ -53,5 +62,5 @@ async function Body({ listId, market }: { listId: string; market: Market }) {
   );
 }
 function StorePlan({ plan, money, name }: { plan: Plan; money: (n: number) => string; name: (id: string) => string }) {
-  return <ol className="mt-8 grid gap-x-10 gap-y-7 border-t border-line pt-7 md:grid-cols-2">{plan.stores.map((s) => <li key={s.store}><div className="flex items-baseline justify-between gap-4"><h3 className="text-lg">{s.storeName}</h3><span className="tnum">{money(s.subtotal + s.shipping)}</span></div><ul className="mt-2 space-y-2 text-[0.9375rem]">{s.items.map((i) => <li key={i.id} className="flex items-center justify-between gap-4"><span className="line-clamp-1 text-soft">{i.quantity > 1 && `${i.quantity} × `}{name(i.id)}</span><a href={`/go/${i.listingId}`} target="_blank" rel="nofollow noopener sponsored" aria-label={`Buy ${name(i.id)} at ${s.storeName}`} className={buttonClass({ size: "sm", variant: "quiet" }, "tnum")}>{money(i.price)}</a></li>)}</ul><p className="mt-1 text-sm text-muted">{s.shippingAssumed ? `Shipping not published, estimated at ${money(s.shipping)}` : s.shipping ? `Shipping ${money(s.shipping)}` : "Free shipping"}</p></li>)}</ol>;
+  return <ol className="mt-8 grid gap-x-10 gap-y-7 border-t border-line pt-7 md:grid-cols-2">{plan.stores.map((s) => <li key={s.store}><div className="flex items-baseline justify-between gap-4"><h3 className="text-lg">{s.storeName}</h3><span className="tnum">{money(s.subtotal + s.shipping)}</span></div><ul className="mt-2 space-y-2 text-[0.9375rem]">{s.items.map((i) => <li key={i.id} className="flex items-center justify-between gap-4"><span className="line-clamp-1 text-soft">{i.quantity > 1 && `${i.quantity} × `}{name(i.id)}</span><a href={`/go/${i.listingId}`} target="_blank" rel="nofollow noopener sponsored" aria-label={`Buy ${name(i.id)} at ${s.storeName}`} className={buttonClass({ size: "sm", variant: "quiet" }, "tnum")}>{money(i.price)}</a></li>)}</ul><p className="mt-1 text-sm text-muted">{s.shippingAssumed ? `Shipping not published, estimated at ${money(s.shipping)}` : s.shipping ? `Shipping ${money(s.shipping)}` : "Free shipping"}{s.discount > 0 && `, ${money(s.discount)} taken off in the cart`}</p></li>)}</ol>;
 }
