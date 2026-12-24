@@ -1,0 +1,184 @@
+import type { Metadata } from "next";
+import { and, eq } from "drizzle-orm";
+import { ExternalLink, Star } from "lucide-react";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { after } from "next/server";
+import { Suspense } from "react";
+import { z } from "zod";
+import { Afterimage } from "@/components/ghost/afterimage";
+import { ListButton, ShareButton, WatchButton } from "@/components/product/actions";
+import { Ago, CountPrice, ProductImage } from "@/components/product/bits";
+import { CompareToggle } from "@/components/product/compare";
+import { HistoryChart } from "@/components/product/history-chart";
+import { PriceCheck } from "@/components/product/price-check";
+import { ScoreScale } from "@/components/product/score";
+import { Section } from "@/components/shell/page";
+import { buttonClass } from "@/components/ui/button";
+import { Notice, Skeleton } from "@/components/ui/states";
+import { db, schema as t } from "@/db";
+import { mayPayUs } from "@/lib/affiliate";
+import { CATEGORIES } from "@/lib/catalog/query";
+import { getProduct, search, type Offer, type ProductView } from "@/lib/catalog/service";
+import { cn } from "@/lib/cn";
+import { track } from "@/lib/events";
+import { rankAlternatives } from "@/lib/intel/compare";
+import { formatMoney } from "@/lib/money";
+import { one, paying } from "@/lib/params";
+import { getMarket, getViewer } from "@/lib/session";
+
+export async function generateMetadata({ params }: PageProps<"/p/[id]">): Promise<Metadata> {
+  const { id } = await params;
+  if (!z.uuid().safeParse(id).success) return {};
+  const [p] = await db.select({ title: t.products.title }).from(t.products).where(eq(t.products.id, id));
+  return p ? { title: p.title.slice(0, 70), description: `Is ${p.title} a good price today? See every store we checked and the Ghost Score.`, robots: { index: false } } : {};
+}
+
+export default async function ProductPage({ params, searchParams }: PageProps<"/p/[id]">) {
+  const { id } = await params, sp = await searchParams, vid = one(sp.v), pay = paying(sp);
+  if (!z.uuid().safeParse(id).success) notFound();
+  const v = await getViewer(), market = await getMarket();
+  const p = await getProduct(id, market, { variantId: vid, includeUsed: v?.profile.includeUsed });
+  if (!p) notFound();
+  const cur = p.variant, best = cur.best, money = (n: number) => formatMoney(n, p.currency);
+  const [watch, watchlists, lists] = v ? await Promise.all([
+    db.select().from(t.watchItems).where(and(eq(t.watchItems.userId, v.id), eq(t.watchItems.variantId, cur.id), eq(t.watchItems.market, market))).then((r) => r[0] ?? null),
+    db.select({ id: t.watchlists.id, name: t.watchlists.name }).from(t.watchlists).where(eq(t.watchlists.userId, v.id)).orderBy(t.watchlists.createdAt),
+    db.select({ id: t.ghostLists.id, name: t.ghostLists.name }).from(t.ghostLists).where(eq(t.ghostLists.userId, v.id)).orderBy(t.ghostLists.createdAt),
+  ]) : [null, [], []];
+  track(one(sp.from) === "alert" ? "alert_click" : "product_view", { scored: cur.score.status === "scored" });
+  if (v?.profile.personalize) after(() => db.insert(t.productViews).values({ userId: v.id, productId: id }).onConflictDoUpdate({ target: [t.productViews.userId, t.productViews.productId], set: { viewedAt: new Date() } }).then(() => {}));
+
+  const typical = best && cur.marketMedian && cur.marketMedian > best.price! * 1.02 ? cur.marketMedian : null;
+  const groups = {
+    exact: cur.offers.filter((o) => o.matchType === "exact" && (o.condition === "new" || o.condition === "unknown")),
+    used: cur.offers.filter((o) => o.matchType === "exact" && (o.condition === "used" || o.condition === "refurbished")),
+    similar: cur.offers.filter((o) => o.matchType === "similar"),
+  };
+  const path = `/p/${id}?v=${cur.id}`;
+  return (
+    <>
+      {p.refreshError && <Notice tone="warn" className="mb-6">{p.refreshError} Prices marked old may have changed.</Notice>}
+      <div className="grid gap-x-12 gap-y-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:grid-rows-[auto_1fr] xl:gap-x-16">
+        <div>
+          <ProductImage src={p.imageUrl} alt={p.title} eager className="aspect-[4/3] w-full lg:aspect-square" />
+        </div>
+        <div className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+          {p.brand && <p className="text-muted">{p.brand}</p>}
+          <h1 className="mt-1 text-2xl leading-tight break-words sm:text-[2rem]">{p.title}</h1>
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-muted">
+            {p.rating ? <span className="inline-flex items-center gap-1.5"><Star size={15} className="fill-current" aria-hidden="true" />{p.rating.value.toFixed(1)} from {p.rating.count.toLocaleString("en-CA")} reviews</span> : <span>No ratings yet</span>}
+            {p.model && <span>Model {p.model}</span>}
+          </div>
+          {p.variants.length > 1 && (
+            <nav aria-label="Options" className="mt-6 flex flex-wrap gap-2">{p.variants.map((x) => <Link key={x.id} scroll={false} href={`/p/${id}?v=${x.id}`} aria-current={x.id === cur.id ? "true" : undefined} className={cn("min-h-11 rounded-control border px-3.5 py-1.5 text-sm transition-colors", x.id === cur.id ? "border-accent bg-accent/8" : "border-edge text-soft hover:bg-hover")}><span className="block">{x.label}</span><span className="tnum block text-muted">{x.from ? money(x.from) : "No price"}</span></Link>)}</nav>
+          )}
+          <div className="mt-8 border-t border-line pt-8">
+            {best ? (
+              <>
+                <p className="text-soft">Best price at <strong className="font-medium text-text">{best.retailer.name}</strong></p>
+                <p className="mt-6 text-[3.5rem] sm:text-7xl">{typical ? <Afterimage now={money(best.price!)} before={money(typical)} /> : <span className="price"><CountPrice value={best.price!} currency={p.currency} /></span>}</p>
+                <p className="mt-4 text-soft">{typical && <>Typically {money(typical)}, so {money(typical - best.price!)} less. </>}<Shipping o={best} money={money} /></p>
+                <p className="mt-1 text-sm text-muted">{best.condition === "unknown" ? "Condition not stated" : best.condition === "new" ? "New" : `${best.condition[0].toUpperCase()}${best.condition.slice(1)}`}, {best.availability === "in_stock" ? "in stock" : best.availability === "preorder" ? "preorder" : best.availability === "backorder" ? "on backorder" : "stock not confirmed"}. Checked <Ago iso={best.verifiedAt} />.</p>
+                <div className="mt-6 flex flex-wrap gap-2.5">
+                  <a href={`/go/${best.id}`} target="_blank" rel="nofollow noopener sponsored" className={buttonClass({ variant: "primary", size: "lg" })}>Go to {best.retailer.name}<ExternalLink size={17} aria-hidden="true" /></a>
+                  <WatchButton size="lg" variantId={cur.id} title={p.title} price={best.price} currency={p.currency} signedIn={!!v} lists={watchlists} watch={watch} suggest={cur.stats && cur.stats.low < best.price! ? cur.stats.low : null} />
+                </div>
+                <p className="mt-3 text-sm text-muted">{mayPayUs(best.source) ? "We may earn a commission if you buy here. It never changes the order or the score." : "We don't earn anything from this link."}</p>
+              </>
+            ) : (
+              <>
+                <p className="font-display text-2xl">No current price</p>
+                <p className="mt-2 text-soft">{groups.exact.length ? "No store we checked has this version in stock right now." : "We don't have a current offer for this exact version."} Watch it and we&apos;ll tell you when one appears.</p>
+                <div className="mt-6"><WatchButton variant="primary" variantId={cur.id} title={p.title} price={null} currency={p.currency} signedIn={!!v} lists={watchlists} watch={watch} /></div>
+              </>
+            )}
+            <div className="mt-5 flex flex-wrap gap-2"><ListButton variantId={cur.id} lists={lists} signedIn={!!v} /><CompareToggle label item={{ id, title: p.title, imageUrl: p.imageUrl }} /><ShareButton title={p.title} path={path} code={v?.profile.referralCode} /></div>
+          </div>
+          <section aria-label="Verdict" className="panel mt-8 p-5 sm:p-7">
+            {cur.score.status === "scored" ? <ScoreScale score={cur.score} /> : <h2 className="text-xl">Not enough evidence to score</h2>}
+            <p className="mt-6 text-soft">{cur.verdict}</p>
+            {(cur.score.status === "scored" || cur.score.missing.length > 0) && (
+              <details className="group mt-5 border-t border-line pt-4">
+                <summary className="flex min-h-8 items-center justify-between text-sm font-medium [&::-webkit-details-marker]:hidden">How we got this<span aria-hidden="true" className="text-muted transition-transform group-open:rotate-45">+</span></summary>
+                <div className="mt-3 space-y-3 text-[0.9375rem]">
+                  {cur.score.status === "scored" && <><dl className="space-y-2">{cur.score.parts.map((x) => <div key={x.key} className="flex justify-between gap-4"><dt className="text-soft">{x.label}<span className="block text-sm text-muted">{x.note}</span></dt><dd className="tnum shrink-0">{x.score}</dd></div>)}</dl><p className="text-muted">Confidence: {cur.score.confidence}. {cur.score.confidence !== "high" && "More evidence would raise it."}</p></>}
+                  {cur.score.missing.length > 0 && <div><p className="font-medium">What we don&apos;t know</p><ul className="mt-1 list-disc pl-5 text-muted">{cur.score.missing.map((m) => <li key={m}>{m}</li>)}</ul></div>}
+                  <Link href="/how-it-works" className="link">Read the full method</Link>
+                </div>
+              </details>
+            )}
+          </section>
+        </div>
+        <section id="check" aria-labelledby="check-h" className="panel scroll-mt-24 self-start p-5 sm:p-7 lg:col-start-1 lg:row-start-2">
+          <h2 id="check-h" className="text-xl">Seeing a different price?</h2>
+          <p className="mt-2 mb-5 text-soft">In a store, or on another site? Enter what they&apos;re asking and we&apos;ll judge it against the prices here.</p>
+          <PriceCheck key={cur.id} productId={id} variantId={cur.id} initial={pay?.raw} />
+        </section>
+      </div>
+
+      <Section title="Where to buy" id="stores" className="mt-16" aside={groups.exact.length > 1 && "Ranked by total cost. Commission plays no part."}>
+        {groups.exact.length ? <Offers list={groups.exact} bestId={best?.id} money={money} preferred={v?.profile.preferredRetailers ?? []} /> : <p className="text-muted">No store we can check lists this version new.</p>}
+        {groups.used.length > 0 && <><h3 className="mt-10 mb-3 text-lg">Used and refurbished</h3><Offers list={groups.used} bestId={best?.id} money={money} preferred={[]} /></>}
+        {groups.similar.length > 0 && <><h3 className="mt-10 mb-1 text-lg">Possibly a different version</h3><p className="mb-3 text-muted">These listings don&apos;t clearly match, so they don&apos;t count toward the score. Read the store&apos;s page before you buy.</p><Offers list={groups.similar} money={money} preferred={[]} /></>}
+      </Section>
+
+      <Section title="Price history" aside={cur.history.length >= 2 && "The best price we found each day"}>
+        {cur.history.length >= 2 ? <div className="panel p-4 sm:p-6">
+          {cur.stats && <dl className="mb-6 grid grid-cols-3 gap-4">{([["Lowest", cur.stats.low], ["Average", cur.stats.average], ["Highest", cur.stats.high]] as const).map(([k, n]) => <div key={k}><dt className="text-sm text-muted">{k}</dt><dd className="price mt-1.5 text-xl sm:text-2xl">{money(n)}</dd></div>)}</dl>}
+          <HistoryChart points={cur.history} currency={p.currency} limitDays={v?.limits.historyDays ?? 90} planNote={<>Longer periods are part of <Link href="/plus" className="link">Plus</Link>.</>} />
+        </div> : <div className="panel p-6 text-soft"><p className="font-medium text-text">{p.historyAllowed ? "We've only just started watching this one" : "No history for this product"}</p><p className="measure mt-1 text-muted">{p.historyAllowed ? "The chart appears once we've checked it on two or more days. We won't fill it with guesses." : "The store catalogue this comes from doesn't let us keep past prices. We're asking for permission, and we'd rather show nothing than invent a chart."}</p></div>}
+      </Section>
+
+      {best && <Suspense fallback={<Section title="Cheaper alternatives"><div className="grid gap-4 md:grid-cols-2"><Skeleton className="h-32" /><Skeleton className="h-32" /></div></Section>}><Alternatives p={p} price={best.price!} market={market} /></Suspense>}
+
+      {(p.specs.length > 0 || p.features.length > 0 || p.description) && (
+        <Section title="Details" aside="As listed by stores">
+          <div className="grid gap-x-12 gap-y-8 lg:grid-cols-2">
+            <div className="space-y-4 text-soft">{p.description && <p className="measure whitespace-pre-line">{p.description.slice(0, 900)}</p>}{p.features.length > 0 && <ul className="list-disc space-y-1 pl-5">{p.features.slice(0, 10).map((f) => <li key={f}>{f}</li>)}</ul>}</div>
+            {p.specs.length > 0 && <dl>{p.specs.slice(0, 24).map((s) => <div key={s.name} className="grid grid-cols-[2fr_3fr] gap-4 border-t border-line py-2.5 first:border-t-0"><dt className="text-muted">{s.name}</dt><dd className="break-words">{s.value}</dd></div>)}</dl>}
+          </div>
+        </Section>
+      )}
+    </>
+  );
+}
+
+const Shipping = ({ o, money }: { o: Offer; money: (n: number) => string }) => <>{o.shipping == null ? "Shipping isn't published, so check it at the store." : o.shipping === 0 ? "Free shipping." : `${money(o.shipping)} shipping, ${money(o.total!)} in total.`}</>;
+
+function Offers({ list, bestId, money, preferred }: { list: Offer[]; bestId?: string; money: (n: number) => string; preferred: string[] }) {
+  return (
+    <ul className="divide-y divide-line overflow-hidden rounded-card border border-line">
+      {list.map((o) => {
+        const old = o.freshness !== "current", out = o.availability === "out_of_stock";
+        return (
+          <li key={o.id} className={cn("grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 p-4 sm:grid-cols-[2.5rem_minmax(0,1fr)_minmax(0,1.3fr)_6.5rem_auto] sm:px-5", o.id === bestId && "bg-card")}>
+            <span aria-hidden="true" className={cn("grid size-10 place-items-center rounded-control border font-display text-lg", o.id === bestId ? "border-accent text-accent" : "border-line text-muted")}>{o.retailer.name[0]?.toUpperCase()}</span>
+            <div className="min-w-0"><p className="truncate font-medium">{o.retailer.name}{preferred.includes(o.retailer.domain) && <span className="ml-2 text-sm font-normal text-accent">Your store</span>}</p><p className="truncate text-sm text-muted">{o.id === bestId ? "Best price" : out ? "Out of stock" : o.availability === "in_stock" ? "In stock" : "Stock not confirmed"}{o.sellerRating != null && `, ${o.sellerRating.toFixed(0)}% positive`}{o.condition !== "new" && o.condition !== "unknown" && `, ${o.condition}`}</p></div>
+            <p className="col-span-2 col-start-2 text-sm text-muted sm:col-span-1 sm:col-start-3 max-sm:row-start-2">{o.price != null && (o.shipping == null ? "Shipping not published" : o.shipping === 0 ? "Free shipping" : `${money(o.shipping)} shipping`)}{o.claim?.verdict === "inflated" && <span className="block text-warn">Claims {o.claim.claimedPercent}% off, which looks inflated. {o.claim.reason}</span>}{o.claim?.verdict === "supported" && <span className="block text-soft">{o.claim.claimedPercent}% off, and the regular price checks out</span>}{o.claim?.verdict === "unverified" && <span className="block">Claims {o.claim.claimedPercent}% off. We can&apos;t confirm it</span>}</p>
+            <p className="text-right max-sm:col-start-3 max-sm:row-start-1">{o.price == null ? <span className="text-sm text-muted">Expired</span> : <span className={cn("price text-xl", (old || out) && "text-muted")}>{money(o.price)}</span>}{old && o.price != null && <span className="block text-xs text-warn"><Ago iso={o.verifiedAt} /></span>}</p>
+            <a href={`/go/${o.id}`} target="_blank" rel="nofollow noopener sponsored" aria-label={`Visit ${o.retailer.name}`} className={buttonClass({ size: "sm" }, "max-sm:col-span-2 max-sm:col-start-2 max-sm:mt-2 max-sm:justify-self-start")}>Visit</a>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+async function Alternatives({ p, price, market }: { p: ProductView; price: number; market: "CA" | "US" }) {
+  const cat = CATEGORIES.find((c) => c.slug === p.category);
+  if (!cat) return null;
+  const r = await search({ q: cat.query, market }).catch(() => null);
+  const pool = (r?.cards ?? []).filter((c) => c.price && c.category === p.category).map((c) => ({ ...c, price: c.price! }));
+  const alts = rankAlternatives({ id: p.id, title: p.title, price, rating: p.rating, specs: p.specs }, pool, (n) => formatMoney(n, p.currency)).slice(0, 4);
+  if (!alts.length) return null;
+  return (
+    <Section title="Cheaper alternatives" aside="Different products, picked for a reason">
+      <ul className="grid gap-4 md:grid-cols-2">{alts.map((a) => (
+        <li key={a.id} className="panel relative flex gap-4 p-4 transition-colors hover:bg-hover">
+          <ProductImage src={a.imageUrl} alt="" className="size-24 shrink-0 rounded-control" />
+          <div className="min-w-0"><h3 className="line-clamp-2 font-sans text-[0.9375rem] font-normal tracking-normal"><Link href={`/p/${a.id}?v=${a.variantId}`} className="after:absolute after:inset-0 after:rounded-card">{a.title}</Link></h3><p className="price mt-2.5 text-xl">{formatMoney(a.price, p.currency)}</p><ul className="mt-2 text-sm text-soft">{a.reasons.map((x) => <li key={x}>{x}</li>)}</ul></div>
+        </li>))}</ul>
+    </Section>
+  );
+}

@@ -1,0 +1,2 @@
+import { Searching, Skeleton } from "@/components/ui/states";
+export default function L() { return <Searching label="Checking each store's price"><div className="grid gap-12 lg:grid-cols-[5fr_6fr]"><Skeleton className="aspect-square rounded-card" /><div><Skeleton className="h-9 w-4/5" /><Skeleton className="mt-10 h-16 w-60" /><Skeleton className="mt-8 h-13 w-52" /><Skeleton className="mt-10 h-52 rounded-card" /></div></div></Searching>; }

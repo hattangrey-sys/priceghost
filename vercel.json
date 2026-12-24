@@ -1,0 +1,7 @@
+{
+  "crons": [
+    { "path": "/api/cron/check-watches", "schedule": "*/30 * * * *" },
+    { "path": "/api/cron/purge", "schedule": "7 * * * *" },
+    { "path": "/api/cron/import-feeds", "schedule": "23 9 * * *" }
+  ]
+}

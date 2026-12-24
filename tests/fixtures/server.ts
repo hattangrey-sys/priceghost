@@ -1,0 +1,72 @@
+import http from "node:http";
+import { PRODUCTS, SHOPS, type FxProduct } from "./catalog-data";
+
+/** Speaks the same JSON-RPC tools as Shopify Global Catalog, over invented data. */
+const port = Number(process.env.FIXTURE_PORT ?? 4010);
+const base = `http://localhost:${port}`;
+const overrides = new Map<string, number>(); // "productId:variantIndex:shop" → price
+let mode: "ok" | "down" | "limited" = "ok";
+
+const GLYPH: Record<string, string> = {
+  headphones: '<path d="M80 170v-20a70 70 0 0 1 140 0v20"/><rect x="66" y="160" width="34" height="58" rx="16"/><rect x="200" y="160" width="34" height="58" rx="16"/>',
+  earbuds: '<circle cx="110" cy="130" r="26"/><path d="M110 156v44"/><circle cx="190" cy="130" r="26"/><path d="M190 156v44"/>',
+  laptop: '<rect x="80" y="95" width="140" height="92" rx="8"/><path d="M58 205h184l-12 12H70z"/>', monitor: '<rect x="62" y="85" width="176" height="106" rx="8"/><path d="M150 191v26M118 217h64"/>',
+  tv: '<rect x="50" y="88" width="200" height="114" rx="6"/><path d="M100 216h100"/>', ssd: '<rect x="105" y="85" width="90" height="130" rx="16"/><path d="M130 190h40"/>',
+  shoe: '<path d="M62 190v-48l26 6 34-22c14 30 46 42 92 46 20 2 28 10 28 24v6H62z"/><path d="M62 202h180"/>', backpack: '<rect x="96" y="100" width="108" height="118" rx="30"/><rect x="114" y="158" width="72" height="42" rx="10"/><path d="M130 100V88a20 20 0 0 1 40 0v12"/>',
+  espresso: '<path d="M86 86h128v34H86zM98 120v96h104M202 120v22"/><rect x="128" y="172" width="40" height="30" rx="6"/><path d="M148 142v16"/>', vacuum: '<circle cx="150" cy="150" r="66"/><circle cx="150" cy="150" r="20"/>',
+  blocks: '<rect x="84" y="158" width="64" height="48"/><rect x="152" y="158" width="64" height="48"/><rect x="118" y="106" width="64" height="48"/>', mouse: '<rect x="112" y="84" width="76" height="132" rx="38"/><path d="M150 84v44"/>',
+  console: '<rect x="128" y="76" width="44" height="148" rx="10"/><path d="M140 100h20"/>', phone: '<rect x="112" y="72" width="76" height="156" rx="16"/><path d="M140 88h20"/>', box: '<rect x="90" y="110" width="120" height="86" rx="10"/><path d="M130 110V98h40v12"/>',
+};
+const svg = (g: string, hue: number) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><rect width="300" height="300" fill="#fff"/><g fill="hsl(${hue} 18% 80%)" stroke="hsl(${hue} 22% 26%)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">${GLYPH[g] ?? GLYPH.box}</g></svg>`;
+
+function toUcp(p: FxProduct) {
+  const image = [{ type: "image", url: `${base}/img/${p.glyph}/${p.hue}.svg` }];
+  const variants = p.variants.flatMap((v, vi) => v.offers.map((of) => {
+    const shop = SHOPS[of.shop];
+    const amount = overrides.get(`${p.id}:${vi}:${of.shop}`) ?? of.price;
+    return {
+      id: `gid://fixture/ProductVariant/${p.id}-${vi}-${of.shop}`, title: v.opts ? Object.values(v.opts).join(" / ") : "Default Title", description: { plain: "" },
+      ...(v.barcode ? { barcodes: [{ type: "UPC", value: v.barcode }] } : {}), url: `https://${shop.domain}/products/${p.id}?variant=${vi}`, checkout_url: `https://${shop.domain}/cart/${vi}:1`,
+      price: { amount, currency: "CAD" }, ...(of.list ? { list_price: { amount: of.list, currency: "CAD" } } : {}), availability: { available: of.stock !== false, status: of.stock === false ? "out_of_stock" : "in_stock" },
+      condition: [of.cond ?? "new"], options: Object.entries(v.opts ?? {}).map(([name, label]) => ({ name, label })), media: image, seller: { name: shop.name, domain: shop.domain, url: `https://${shop.domain}` },
+    };
+  }));
+  return { id: `gid://fixture/p/${p.id}`, title: p.title, description: { plain: p.description }, categories: [{ value: p.cat, taxonomy: "merchant" }], media: image,
+    ...(p.rating ? { rating: { value: p.rating[0], scale_max: 5, count: p.rating[1] } } : {}),
+    metadata: { attributes: [{ name: "Brand", value: p.brand }], tech_specs: Object.entries(p.specs).map(([name, value]) => ({ name, value })), top_features: p.features ?? [] }, variants };
+}
+const words = (s: string) => s.toLowerCase().replace(/([a-z])-(\d)/g, "$1$2").split(/[^a-z0-9]+/).filter((w) => w.length > 1);
+
+http.createServer(async (req, res) => {
+  const url = new URL(req.url!, base);
+  const send = (code: number, body: unknown, type = "application/json") => { res.writeHead(code, { "content-type": type, "access-control-allow-origin": "*" }); res.end(type === "application/json" ? JSON.stringify(body) : (body as string)); };
+  const img = url.pathname.match(/^\/img\/(\w+)\/(\d+)\.svg$/);
+  if (img) return send(200, svg(img[1], Number(img[2])), "image/svg+xml");
+  if (url.pathname === "/health") return send(200, { ok: true });
+  let raw = ""; for await (const c of req) raw += c;
+  const body = raw ? JSON.parse(raw) : {};
+  if (url.pathname === "/__control") { // tests change prices and simulate outages here
+    if (body.reset) { overrides.clear(); mode = "ok"; }
+    for (const [k, v] of Object.entries(body.prices ?? {})) overrides.set(k, v as number);
+    if (body.mode) mode = body.mode;
+    return send(200, { ok: true });
+  }
+  if (mode === "down") return send(503, {});
+  if (mode === "limited") return send(429, {});
+  const { name, arguments: a } = body.params ?? {};
+  if (!a?.meta?.["ucp-agent"]?.profile) return send(200, { jsonrpc: "2.0", id: body.id, error: { code: -32602, message: "profile required" } });
+  const c = a.catalog;
+  let found: FxProduct[] = [];
+  if (name === "search_catalog") {
+    if (c.like?.length && !c.query) found = PRODUCTS.filter((p) => p.glyph === "headphones");
+    else {
+      const q = words(c.query ?? "");
+      const digits = (c.query ?? "").replace(/\D/g, "");
+      found = PRODUCTS.map((p) => { const t = words(`${p.title} ${p.brand} ${p.cat}`); return { p, s: q.filter((w) => t.some((x) => x.startsWith(w) || w.startsWith(x) && x.length > 3)).length + (digits.length >= 12 && p.variants.some((v) => v.barcode === digits) ? 99 : 0) }; })
+        .filter((x) => x.s >= Math.max(1, Math.ceil(q.length * 0.4))).sort((x, y) => y.s - x.s).map((x) => x.p);
+    }
+    const { min = 0, max = Infinity } = c.filters?.price ?? {};
+    found = found.filter((p) => toUcp(p).variants.some((v) => v.price.amount >= min && v.price.amount <= max)).slice(0, c.pagination?.limit ?? 10);
+  } else if (name === "lookup_catalog") found = PRODUCTS.filter((p) => c.ids.some((id: string) => id === `gid://fixture/p/${p.id}` || id.includes(`/products/${p.id}`)));
+  send(200, { jsonrpc: "2.0", id: body.id, result: { structuredContent: { ucp: { version: "2026-08-25" }, products: found.map(toUcp) } } });
+}).listen(port, () => console.log(`Fixture catalogue on ${base}`));
