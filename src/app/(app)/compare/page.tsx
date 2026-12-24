@@ -40,11 +40,12 @@ export default async function Compare({ searchParams }: PageProps<"/compare">) {
             <tr><th scope="row" className={head}>Verdict</th>{cards.map((c) => <td key={c.id} className={cell}><ScoreChip score={c.score} /></td>)}</tr>
             <tr><th scope="row" className={head}>Stores checked</th>{cards.map((c) => <td key={c.id} className={cn(cell, "tnum")}>{c.stores}</td>)}</tr>
             <tr><th scope="row" className={head}>Rating</th>{cards.map((c) => <td key={c.id} className={cell}>{c.rating ? `${c.rating.value.toFixed(1)} (${c.rating.count.toLocaleString("en-CA")})` : <span className="text-muted">None</span>}</td>)}</tr>
+            {cards.some((c) => c.features.length) && <tr><th scope="row" className={head}>Highlights</th>{cards.map((c) => <td key={c.id} className={cell}>{c.features.length ? <ul className="grid gap-1.5 text-sm">{c.features.slice(0, 4).map((f) => <li key={f}>{f.split(":")[0]}</li>)}</ul> : <span className="text-muted">Not listed</span>}</td>)}</tr>}
             {rows.map((r) => <tr key={r.name}><th scope="row" className={head}>{r.name}</th>{r.values.map((x, i) => <td key={i} className={cn(cell, "break-words", r.differs ? "text-text" : "text-muted")}>{x ?? <span className="text-muted">Not listed</span>}</td>)}</tr>)}
           </tbody>
         </table>
       </div>
-      {!rows.length && <p className="mt-6 text-muted">None of these listings includes specifications.</p>}
+      {!rows.length && !cards.some((c) => c.features.length) && <p className="mt-6 text-muted">None of these listings includes specifications.</p>}
     </>
   );
 }

@@ -1,0 +1,2 @@
+ALTER TABLE "product_sources" ADD COLUMN "variant_id" uuid;--> statement-breakpoint
+ALTER TABLE "product_sources" ADD CONSTRAINT "product_sources_variant_id_product_variants_id_fk" FOREIGN KEY ("variant_id") REFERENCES "public"."product_variants"("id") ON DELETE cascade ON UPDATE no action;

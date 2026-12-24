@@ -22,6 +22,20 @@
       "when": 1798093384207,
       "tag": "0002_drop_region",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798095578903,
+      "tag": "0003_joined_sources",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798096566477,
+      "tag": "0004_retailer_flags",
+      "breakpoints": true
     }
   ]
 }

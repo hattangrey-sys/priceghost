@@ -3,7 +3,7 @@ import { compareSpecs, rankAlternatives, trustedRating } from "@/lib/intel/compa
 import { optimize } from "@/lib/intel/lists";
 import { explain, ghostScore, type ScoreInput } from "@/lib/intel/score";
 import { availableRanges, dailyLows, historyStats, type DayPoint } from "@/lib/intel/stats";
-import { verifyClaim } from "@/lib/intel/verify";
+import { priceGroups, verifyClaim } from "@/lib/intel/verify";
 import { formatMoney } from "@/lib/money";
 
 const money = (n: number) => formatMoney(n, "CAD");
@@ -17,14 +17,22 @@ describe("Ghost Score", () => {
     expect(ghostScore({ ...base, history: historyStats(days([1, 2, 3].map(() => 12000)), 10000) }).status).toBe("insufficient");
   });
   it("never says exceptional from today's market alone", () => {
-    const s = ghostScore({ ...base, otherOffers: [20000, 21000, 22000, 23000] });
+    const s = ghostScore({ ...base, otherOffers: [14000, 14500, 15000, 15500] });
     expect(s).toMatchObject({ status: "scored", score: 79, classification: "Great Deal" });
+  });
+  it("holds back when one store is far below the rest", () => {
+    const i = { ...base, otherOffers: [20000, 21000, 22000, 23000] }, s = ghostScore(i);
+    expect(s).toMatchObject({ score: 69, classification: "Good Deal", tooLow: true });
+    expect(explain(s, i, money)).toMatch(/check the condition/);
+    // Its own history has been this low before, so the price is believable.
+    const h = historyStats(days([...Array(40).fill(20000), ...Array(5).fill(9900), ...Array(30).fill(20000)]), 10000);
+    expect(ghostScore({ ...i, history: h })).toMatchObject({ tooLow: false });
   });
   it("says exceptional only with two months of history", () => {
     const h = historyStats(days(Array(70).fill(15000)), 10000);
-    expect(ghostScore({ ...base, otherOffers: [15000, 15500, 16000], history: h })).toMatchObject({ classification: "Exceptional Deal", confidence: "high" });
+    expect(ghostScore({ ...base, otherOffers: [14000, 14500, 15000], history: h })).toMatchObject({ classification: "Exceptional Deal", confidence: "high" });
     const short = historyStats(days(Array(30).fill(15000)), 10000);
-    expect(ghostScore({ ...base, otherOffers: [15000, 15500, 16000], history: short })).toMatchObject({ classification: "Great Deal" });
+    expect(ghostScore({ ...base, otherOffers: [14000, 14500, 15000], history: short })).toMatchObject({ classification: "Great Deal" });
   });
   it("calls a level price fair and a high price overpriced", () => {
     expect(ghostScore({ ...base, otherOffers: [10000, 10000, 10100] })).toMatchObject({ classification: "Fair Price" });
@@ -123,5 +131,19 @@ describe("Ghost Compare", () => {
     ], money);
     expect(r.map((x) => x.id)).toEqual(["good"]);
     expect(r[0].reasons).toContain("$100.00 less");
+  });
+});
+
+describe("stores that disagree", () => {
+  it("sets a low ring aside when most stores agree on more", () => {
+    // Real prices for one set, December 2026.
+    expect(priceGroups([190, 190, 190, 190, 200, 375, 400, 669, 670, 724, 847, 949, 1153])).toMatchObject({ kind: "outliers", low: { stores: 7 }, high: { stores: 6, from: 669 } });
+  });
+  it("won't pick a side when it can't tell", () => {
+    expect(priceGroups([184, 190, 190, 200, 210, 210, 1005])).toMatchObject({ kind: "split", high: { stores: 1 } });
+    expect(priceGroups([85, 218, 219])).toMatchObject({ kind: "split", low: { stores: 1 } });
+  });
+  it("leaves ordinary spreads alone", () => {
+    for (const p of [[478, 479, 480, 518, 549, 600, 656], [750, 750, 750, 1000, 1434], [80, 106, 110, 126, 142, 185], [100, 300]]) expect(priceGroups(p), String(p)).toBeNull();
   });
 });

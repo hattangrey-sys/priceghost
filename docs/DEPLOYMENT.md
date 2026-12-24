@@ -11,6 +11,8 @@
 | Anthropic key | Assistant and photo recognition | No |
 | VAPID keys | Push alerts | No |
 | Stripe | Plus | No |
+| Shopify catalogue token | Higher limits. It runs without one, but a burst of visitors would be refused | For a public launch |
+| UPCitemdb key | Barcode scanning beyond the free trial limit | No |
 | eBay keys, affiliate feeds | More stores | No, but coverage is thin without them |
 
 Every variable is explained in `.env.example`. Set `SUPPORT_EMAIL` and `LEGAL_NAME`, which appear in the privacy policy and terms.

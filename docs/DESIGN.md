@@ -2,7 +2,7 @@
 
 ## Idea
 
-A ghost is a trace of something that was there. PriceGhost's signature element is the **afterimage**: when a price has fallen, the old price stays behind it as a faint echo. It's used only when we recorded or the shopper saved the earlier price. A store's claimed "was" price never gets one.
+A ghost is a trace of something that was there. PriceGhost's signature element is the **afterimage**: a higher price stays behind the better one as a faint echo. The echo is always a figure we can stand behind: what other stores typically ask, what the shopper saved or was quoted, or an earlier price we recorded. The words beside it say which. A store's claimed "was" price never gets one.
 
 ## Colour
 

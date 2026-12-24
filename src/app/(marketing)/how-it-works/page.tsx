@@ -18,13 +18,14 @@ export default function Page() {
       <p>When a piece is missing, the others share its weight. We need at least {RULES.minStores + 1} stores in total, or {RULES.minHistoryDays} days of prices spread over {RULES.minHistorySpan} days. Otherwise there is no score.</p>
       <h2>What the words mean</h2>
       <ul>
-        <li><strong>Exceptional Deal</strong>: 88 or more, with at least {RULES.exceptionalNeedsSpan} days of history. Without history a score can&apos;t pass {RULES.capWithoutHistory}.</li>
+        <li><strong>Exceptional Deal</strong>: 88 or more, with at least {RULES.exceptionalNeedsSpan} days of history. Without history a score can&apos;t pass {RULES.capWithoutHistory}. A price far below every other store can&apos;t pass {RULES.capTooLow} until its history backs it up, because it&apos;s often damaged stock or a mistake.</li>
         <li><strong>Great Deal</strong>: 74 or more. <strong>Good Deal</strong>: 60 or more. <strong>Fair Price</strong>: 38 or more.</li>
         <li><strong>Overpriced</strong>: under 38.</li>
         <li><strong>Wait for a Better Price</strong>: this product has dropped lower at least twice in the past month or more, and today isn&apos;t one of those times. It describes a pattern. It doesn&apos;t predict the next drop.</li>
       </ul>
       <h2>Checking a discount</h2>
       <p>A &ldquo;60% off&rdquo; sticker compares today with a regular price the store chose. We compare that regular price with what other stores charge, and with the highest price we&apos;ve recorded. If nobody sells near it, we call it inflated. If the evidence is thin, we say we can&apos;t confirm it. That isn&apos;t an accusation, since a store may know something we don&apos;t.</p>
+      <p>We also watch for prices that don&apos;t add up. If a few stores ask far less than most others, we set them aside and say so. If the stores split into two camps and we can&apos;t tell which is right, we give no score and tell you to check the seller. A store that undercuts everyone on several products stops counting. This is a warning sign, not proof that a store is dishonest.</p>
       <h2>Where prices come from</h2>
       <p>From official catalogues, retailer APIs and affiliate feeds that allow this use. We don&apos;t scrape sites that haven&apos;t agreed to it. Each source sets how long a price can be shown, and once that passes we ask again or stop showing it.</p>
       <h2>What we can&apos;t see</h2>

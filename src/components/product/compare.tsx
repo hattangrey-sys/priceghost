@@ -1,6 +1,6 @@
 "use client";
 import { Check, Plus, X } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { Button } from "../ui/button";
@@ -40,8 +40,9 @@ export function CompareToggle({ item, className, label }: { item: Item; classNam
 }
 export function CompareTray() {
   const { items, toggle, clear } = useContext(Ctx);
-  const router = useRouter();
-  if (!items.length) return null;
+  const router = useRouter(), path = usePathname();
+  // It would cover the comparison itself, and the assistant's message box.
+  if (!items.length || path === "/compare" || path.startsWith("/assistant")) return null;
   return (
     <div role="region" aria-label="Comparison" className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-xl animate-rise items-center gap-3 rounded-card border border-line bg-hover p-2.5 shadow-[0_16px_40px_rgb(0_0_0/0.55)] md:bottom-5">
       <ul className="flex min-w-0 flex-1 gap-2">{items.map((i) => (

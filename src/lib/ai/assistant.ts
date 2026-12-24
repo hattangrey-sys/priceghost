@@ -74,17 +74,20 @@ async function* basic(message: string, market: Market, includeUsed: boolean): As
   const versus = message.replace(/^\s*(compare|which is better[:,]?)\s+/i, "").split(/^\s*compare\b/i.test(message) ? /\s+(?:vs\.?|versus|or|and|with|to)\s+|\s*,\s*/i : /\s+(?:vs\.?|versus|or)\s+|\s*,\s*/i).map((s) => s.replace(/[?.!]+$/, "").replace(/^(and|the)\s+/i, "").trim()).filter((s) => s.length > 2);
   const isCompare = /\b(compare|vs\.?|versus|which is better)\b/i.test(message) && versus.length >= 2 && versus.length <= 4;
   const clean = message.replace(/[?.!]+$/, "").replace(/^\s*(what'?s|what is|is|should i buy|find|get|show)\s+(me\s+)?/i, "").replace(/\b(worth (buying|it)|right now|now or wait|or wait|a good deal|now)\b/gi, "").replace(/^(the|this|that|these)\s+/i, "").trim();
+  const wantsBest = /\b(best|recommend|value)\b/i.test(message);
+  // "Best" shouldn't mean something nobody has reviewed and we can't score.
+  const evidence = (c: ProductCard) => c.score.status === "scored" || (c.rating?.count ?? 0) >= 20;
   try {
     const results = await Promise.all((isCompare ? versus : [clean]).map((q) => search({ q, market, includeUsed })));
     const failed = results.flatMap((r) => r.asked).find((a) => !a.ok);
     const top = isCompare ? results.map((r) => r.cards.find((c) => c.price)).filter((c): c is ProductCard => !!c)
-      : (results[0].parsed.sort ? results[0].cards : sortCards(results[0].cards, /\b(best|recommend|value)\b/i.test(message) ? "value" : "relevant")).filter((c) => c.price).slice(0, 3);
+      : (results[0].parsed.sort ? results[0].cards : sortCards(results[0].cards, wantsBest ? "value" : "relevant")).filter((c) => c.price).sort((a, b) => (wantsBest ? Number(evidence(b)) - Number(evidence(a)) : 0)).slice(0, 3);
     let text: string;
     if (!top.length) text = failed?.message ?? "I couldn't find a current price for that. Try the product's name and model.";
     else if (isCompare) text = `Here's what I found for each. ${[...top].sort((a, b) => a.price! - b.price!)[0].title} is the cheapest at ${formatMoney(Math.min(...top.map((c) => c.price!)), top[0].currency)}.`;
     else {
       const c = top[0];
-      text = `${c.relation === "exact" ? "The closest match is" : "I didn't find that exact product. The nearest is"} ${c.title} at ${formatMoney(c.price!, c.currency)}${c.retailer ? ` from ${c.retailer}` : ""}. ${c.verdict}`;
+      text = `${c.relation === "exact" ? (wantsBest && evidence(c) ? "Going by price and ratings alone, I'd start with" : "The closest match is") : "I didn't find that exact product. The nearest is"} ${c.title} at ${formatMoney(c.price!, c.currency)}${c.retailer ? ` from ${c.retailer}` : ""}. ${c.verdict}`;
     }
     yield { type: "text", text };
     yield { type: "done", mode: "basic", text, products: top };

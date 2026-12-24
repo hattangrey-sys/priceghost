@@ -2,20 +2,41 @@
 
 PriceGhost uses only sources that offer data for this kind of use. It doesn't scrape stores, and it doesn't use services that scrape Google.
 
-**Nothing here has been run against a live source yet.** The adapters were written from published documentation and tested against a local stand-in.
+**Shopify's catalogue has been run live, in Canada, in December 2026.** The other adapters were written from published documentation and tested against a local stand-in.
 
 ## Sources
 
 | Source | Gives us | Needs | State |
 |---|---|---|---|
-| **Shopify Global Catalog** | Live CAD prices from Shopify merchants, clustered by product, plus image search | Works without a key at low volume. A free token raises the limit. Needs a public agent profile, which the app serves at `/.well-known/ucp-agent.json` | Built, not yet run live |
+| **Shopify Global Catalog** | Live CAD prices from Shopify merchants, clustered by product, plus image search | Works without a key at low volume. A free token raises the limit. Needs a public agent profile, which the app serves at `/.well-known/ucp-agent.json` | **Working with live prices** |
 | **eBay Browse API** (EBAY_CA) | New and used listings | Developer keys, plus eBay's production approval. 5,000 calls a day | Built, needs keys |
 | **Affiliate feeds** (Impact, Rakuten, CJ, Awin) | Named retailers such as Best Buy Canada | An approved affiliate account for each retailer | Importer built, needs feeds |
-| **UPCitemdb** | Turns a barcode into a product name. Not used for prices | Free trial tier or a key | Built, not yet run live |
+| **UPCitemdb** | Turns a barcode into a product name. Not used for prices | Free trial tier or a key | Built, not run live. Until it is, scanning a barcode finds nothing in the Shopify catalogue |
 | **Shopper price checks** | A price someone types in | Nothing | Working. Always shown as the shopper's own figure |
 | Amazon Creators API | Amazon.ca prices | Reported to require 10 qualifying sales in 30 days. It replaced [PA-API](https://affiliate-program.amazon.com/creatorsapi/docs/en-us/paapiv5-deprecation) | Later |
 
 **What this means for shoppers:** without feeds, results cover Shopify-based stores only. Large chains such as Best Buy, Walmart, Costco and Amazon don't appear until a feed or API is approved.
+
+## What we found running Shopify's catalogue live
+
+**Coverage is uneven.**
+
+| Good: 3 to 20 stores for one product | Thin: usually one store |
+|---|---|
+| Coffee gear, toys and LEGO, outdoor gear, storage drives, popular headphones, some TVs by exact model | Phones, laptops, vacuums, many TVs |
+
+With one store there's no score, so the price check ("What are they asking?") and the watchlist do most of the work there.
+
+**The data needs care.** Each of these turned up live and is handled in code:
+
+- Search returns one offer per product, often in another currency. We ask for the other stores product by product, up to 10 stores for each colour or size.
+- One product can be filed several times. We join entries that share a barcode or a full part number, and never on similar titles.
+- Entries sometimes mix colours, or file a display stand under the set it holds. Those become "similar" or stay out.
+- Open-box and refurbished items are marked "new". We read the condition from the title.
+- Placeholder prices such as $0.01 and $777,777 are dropped.
+- **Rings of look-alike shops** list a $670 set at $190. See Ghost Verify in [SIGNATURE_FEATURES.md](SIGNATURE_FEATURES.md).
+
+**Limits.** Without a token, a search returns 10 products. A burst of about 500 calls in a minute was refused. One search uses up to about eight calls, so a public launch needs Shopify's token.
 
 ## Rules enforced in code
 

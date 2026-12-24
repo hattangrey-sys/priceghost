@@ -40,7 +40,7 @@ test("filters and sorting change the results and survive a reload", async ({ pag
 
 test("a pasted store link finds the product", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("searchbox").fill("https://mapleandmain.example/products/hp1?utm_source=x");
+  await page.getByRole("searchbox").fill("https://mapleandmain.example/products/halden-quiet-qc-900-wireless-noise-cancelling-headphones?utm_source=x");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "From your link" })).toBeVisible();
   await expect(page.getByRole("article").first()).toContainText("QC-900");
@@ -102,7 +102,7 @@ test("store links leave through our redirect and go to the store's own page", as
   expect(href).toMatch(/^\/go\/[0-9a-f-]{36}$/);
   const r = await request.get(href!, { maxRedirects: 0 });
   expect(r.status()).toBeGreaterThanOrEqual(302);
-  expect(r.headers().location).toBe("https://mapleandmain.example/products/hp1?variant=0");
+  expect(r.headers().location).toBe("https://mapleandmain.example/products/halden-quiet-qc-900-wireless-noise-cancelling-headphones?variant=1000000");
 });
 
 test("nothing found is said plainly", async ({ page }) => {

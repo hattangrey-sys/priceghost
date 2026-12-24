@@ -3,7 +3,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, schema as t } from "@/db";
 import { policy } from "../sources/registry";
 import { MARKETS, type Market, type SourceOffer, type SourceProduct } from "../sources/types";
-import { conflict, normalizeGtin, variantKey, variantLabel } from "./match";
+import { colourClash, brandFrom, conflict, normalizeGtin, partKey, variantKey, variantLabel } from "./match";
+import { priceGroups } from "../intel/verify";
 import { categoryOf } from "./query";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -18,11 +19,16 @@ export async function mapLimit<A, B>(items: A[], limit: number, fn: (a: A) => Pr
   return out;
 }
 
+/** Stores use $0.01 as "call us" or "sold out". Real products cost at least a dollar. */
+const MIN_PRICE = 100;
+/** The other placeholder is a wall of one digit, like $777,777. */
+const placeholder = (cents: number) => cents < MIN_PRICE || (cents >= 5_000_000 && /^(\d)\1+$/.test(String(Math.floor(cents / 100))));
+
 /** Saves what a source returned and gives back our product ids, in the same order. */
 export async function ingest(source: string, market: Market, list: SourceProduct[]): Promise<string[]> {
   const currency = MARKETS[market].currency;
   const usable = list
-    .map((p) => ({ ...p, offers: p.offers.filter((o) => o.currency === currency && o.price > 0) }))
+    .map((p) => ({ ...p, offers: p.offers.filter((o) => o.currency === currency && !placeholder(o.price)) }))
     .filter((p) => p.offers.length > 0);
   if (!usable.length) return [];
 
@@ -32,25 +38,34 @@ export async function ingest(source: string, market: Market, list: SourceProduct
   await db.insert(t.retailers).values(domains.map((d) => ({ domain: d, name: shops.get(d)!.slice(0, 80) }))).onConflictDoNothing();
   const retailerId = new Map((await db.select().from(t.retailers).where(inArray(t.retailers.domain, domains))).map((r) => [r.domain, r.id]));
 
-  const ids = await mapLimit(usable, 5, (p) => db.transaction((tx) => saveProduct(tx, source, market, p, retailerId)));
-  return [...new Set(ids)];
+  // Groups the source already made go first, so lone listings have something to join.
+  const ids = new Map<SourceProduct, string>();
+  for (const pass of [usable.filter((p) => !isLone(p)), usable.filter(isLone)])
+    await mapLimit(pass, 5, async (p) => { ids.set(p, await db.transaction((tx) => saveProduct(tx, source, market, p, retailerId))); });
+  return [...new Set(usable.map((p) => ids.get(p)!))];
 }
+
+/** One version, so a part number in the title describes all of it. */
+const oneVersion = (p: SourceProduct) => new Set(p.offers.map((o) => variantKey(o.options))).size === 1 && (p.optionValues ?? []).every((o) => o.values.length < 2);
+const isLone = (p: SourceProduct) => oneVersion(p) && new Set(p.offers.map((o) => o.retailer.domain)).size === 1;
 
 async function saveProduct(tx: Tx, source: string, market: Market, p: SourceProduct, retailerId: Map<string, string>): Promise<string> {
   // Two requests can discover the same product at once; the lock stops them creating it twice.
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`${source}:${p.externalId}`}, 0))`);
   const now = new Date();
-  const [known] = await tx.select({ id: t.productSources.productId }).from(t.productSources)
+  const [known] = await tx.select({ id: t.productSources.productId, variantId: t.productSources.variantId }).from(t.productSources)
     .where(and(eq(t.productSources.source, source), eq(t.productSources.externalId, p.externalId)));
   let productId = known?.id;
-  let joinedVariant: string | undefined;
+  let joinedVariant = known?.variantId ?? undefined;
+  const part = oneVersion(p) ? partKey(p.title) : null;
+  if (part) await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`part:${part}`}, 0))`);
 
-  if (!productId && !p.clustered) {
-    const hit = await findByIdentifier(tx, p.offers[0], p.title);
+  if (!productId && (!p.clustered || isLone(p))) {
+    const hit = await findByIdentifier(tx, p.offers[0], p.title, part);
     if (hit) { productId = hit.productId; joinedVariant = hit.variantId; }
   }
   const meta = {
-    title: p.title.slice(0, 300), brand: p.brand, model: p.model,
+    title: p.title.slice(0, 300), brand: p.brand ?? brandFrom(p.title), model: p.model,
     category: categoryOf(`${p.title} ${p.category ?? ""}`) ?? null,
     description: p.description, imageUrl: p.imageUrl, specs: p.specs, features: p.features,
     ratingValue: p.rating?.value ?? null, ratingCount: p.rating?.count ?? null, updatedAt: now,
@@ -61,7 +76,7 @@ async function saveProduct(tx: Tx, source: string, market: Market, p: SourceProd
   } else if (!joinedVariant) {
     await tx.update(t.products).set(meta).where(eq(t.products.id, productId));
   }
-  if (!known) await tx.insert(t.productSources).values({ source, externalId: p.externalId, productId }).onConflictDoNothing();
+  if (!known) await tx.insert(t.productSources).values({ source, externalId: p.externalId, productId, variantId: joinedVariant }).onConflictDoNothing();
 
   // Variants
   const groups = new Map<string, SourceOffer[]>();
@@ -76,10 +91,22 @@ async function saveProduct(tx: Tx, source: string, market: Market, p: SourceProd
     for (const r of rows) variantId.set(r.key, r.id);
   }
 
+  // Neighbouring colours and sizes get a place too, so people can pick one and we'll ask about it.
+  if (p.complete && !joinedVariant && p.optionValues?.length) {
+    const base = p.offers.find((o) => o.options.length === p.optionValues!.length)?.options ?? (p.optionValues.length === 1 ? [{ name: p.optionValues[0].name, label: "" }] : null);
+    const rows = new Map<string, { name: string; label: string }[]>();
+    if (base) for (const axis of p.optionValues) for (const label of axis.values.slice(0, 40)) {
+      const o = base.map((b) => (b.name === axis.name ? { name: b.name, label } : b)), k = variantKey(o);
+      if (o.some((x) => x.label === label) && !groups.has(k)) rows.set(k, o);
+    }
+    if (rows.size) await tx.insert(t.productVariants).values([...rows].map(([key, o]) => ({ productId: productId!, key, label: variantLabel(o), options: o }))).onConflictDoNothing();
+  }
+  if (p.complete) await markComplete(tx, source, p.externalId, market, ["", ...groups.keys()]);
+
   const hasOptions = [...groups.keys()].some((k) => k !== "default");
   const values = new Map<string, typeof t.listings.$inferInsert>();
   for (const [key, os] of groups) for (const o of os) {
-    const clash = conflict(p.title, o.title);
+    const clash = conflict(p.title, o.title) ?? (colourClash(p.title, o.options.map((x) => x.label).join(" "), o.title) ? "different colour" : null);
     const vague = hasOptions && key === "default";
     const matchType = clash || vague ? "similar" as const : "exact" as const;
     values.set(o.externalId, {
@@ -104,7 +131,10 @@ async function saveProduct(tx: Tx, source: string, market: Market, p: SourceProd
     const value = i.type === "gtin" ? normalizeGtin(i.value) : i.value.toLowerCase().replace(/\s+/g, "");
     if (value) idents.set(`${i.type}:${value}`, { type: i.type, value, variantId: variantId.get(key)! });
   }
+  if (part) idents.set(`part:${part}`, { type: "part", value: part, variantId: [...variantId.values()][0] });
   if (idents.size) await tx.insert(t.productIdentifiers).values([...idents.values()]).onConflictDoNothing();
+
+  await flagStores(tx, productId, market, [...new Set(variantId.values())]);
 
   if (policy(source).history) {
     const day = new Date(now); day.setUTCHours(0, 0, 0, 0);
@@ -121,10 +151,38 @@ async function saveProduct(tx: Tx, source: string, market: Market, p: SourceProd
   return productId;
 }
 
-/** Joins a lone listing to a product we already know, only on a shared barcode or brand + part number. */
-async function findByIdentifier(tx: Tx, o: SourceOffer, title: string) {
-  for (const type of ["gtin", "mpn"] as const) {
-    const vals = o.identifiers.filter((i) => i.type === type).map((i) => (type === "gtin" ? normalizeGtin(i.value) : i.value.toLowerCase().replace(/\s+/g, ""))).filter((v): v is string => !!v);
+/** Notes which stores ask far less than most others for this product. No prices are kept. */
+async function flagStores(tx: Tx, productId: string, market: Market, variants: string[]) {
+  const rows = await tx.select({ v: t.listings.variantId, r: t.listings.retailerId, price: sql<number>`min(${t.listings.price})::int` }).from(t.listings)
+    .where(and(inArray(t.listings.variantId, variants), eq(t.listings.market, market), eq(t.listings.matchType, "exact"), inArray(t.listings.condition, ["new", "unknown"]), sql`${t.listings.price} is not null and ${t.listings.availability} <> 'out_of_stock'`))
+    .groupBy(t.listings.variantId, t.listings.retailerId);
+  const low = new Set<string>();
+  for (const g of Map.groupBy(rows, (r) => r.v).values()) {
+    const p = priceGroups(g.map((r) => r.price));
+    if (p?.kind === "outliers") for (const r of g) if (r.price < p.high.from) low.add(r.r);
+  }
+  if (low.size) await tx.insert(t.retailerFlags).values([...low].map((retailerId) => ({ retailerId, productId })))
+    .onConflictDoUpdate({ target: [t.retailerFlags.retailerId, t.retailerFlags.productId], set: { seenAt: new Date() } });
+}
+
+const completeKey = (source: string, ext: string, market: Market, key: string) => `complete:${source}:${ext}:${market}:${key}`;
+/** Remembers that every store was asked about these options, so the next view doesn't ask again. */
+export async function markComplete(tx: Tx | typeof db, source: string, ext: string, market: Market, keys: string[]) {
+  const expiresAt = new Date(Date.now() + policy(source).priceTtlMinutes * 60_000);
+  if (keys.length) await tx.insert(t.searchCache).values(keys.map((k) => ({ key: completeKey(source, ext, market, k), productIds: [], meta: {}, expiresAt })))
+    .onConflictDoUpdate({ target: t.searchCache.key, set: { expiresAt } });
+}
+export async function completed(items: { source: string; ext: string; key: string }[], market: Market): Promise<Set<string>> {
+  if (!items.length) return new Set();
+  const keyOf = new Map(items.map((i) => [completeKey(i.source, i.ext, market, i.key), `${i.source}:${i.ext}:${i.key}`]));
+  const rows = await db.select({ key: t.searchCache.key }).from(t.searchCache).where(and(inArray(t.searchCache.key, [...keyOf.keys()]), sql`${t.searchCache.expiresAt} > now()`));
+  return new Set(rows.map((r) => keyOf.get(r.key)!));
+}
+
+/** Joins a lone listing to a product we already know, only on a shared barcode or a complete part number. */
+async function findByIdentifier(tx: Tx, o: SourceOffer, title: string, part: string | null) {
+  for (const type of ["gtin", "mpn", "part"] as const) {
+    const vals = type === "part" ? (part ? [part] : []) : o.identifiers.filter((i) => i.type === type).map((i) => (type === "gtin" ? normalizeGtin(i.value) : i.value.toLowerCase().replace(/\s+/g, ""))).filter((v): v is string => !!v);
     if (!vals.length) continue;
     const [hit] = await tx.select({ variantId: t.productVariants.id, productId: t.products.id, title: t.products.title })
       .from(t.productIdentifiers).innerJoin(t.productVariants, eq(t.productVariants.id, t.productIdentifiers.variantId))

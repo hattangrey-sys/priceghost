@@ -15,19 +15,25 @@ export const SORTS = ["relevant", "total", "rated", "value", "discount"] as cons
 export type SortKey = (typeof SORTS)[number];
 
 export const CATEGORIES = [
-  { slug: "headphones", label: "Headphones", query: "wireless noise cancelling headphones", match: /headphone|earbud|earphone|airpods|headset/ },
-  { slug: "laptops", label: "Laptops", query: "laptop computer", match: /laptop|macbook|notebook computer|chromebook/ },
-  { slug: "phones", label: "Phones", query: "unlocked smartphone", match: /\bphone|iphone|smartphone|galaxy s\d|pixel \d/ },
-  { slug: "tvs", label: "TVs", query: "4k smart tv", match: /\btv\b|television|\boled\b/ },
-  { slug: "monitors", label: "Monitors", query: "computer monitor", match: /monitor/ },
-  { slug: "gaming", label: "Gaming", query: "gaming console accessories", match: /gaming|console|playstation|xbox|nintendo|\bps5\b/ },
-  { slug: "storage", label: "Storage", query: "external ssd", match: /\bssd\b|hard drive|memory card|\bnas\b/ },
-  { slug: "shoes", label: "Shoes", query: "running shoes", match: /shoe|sneaker|boot|air force|jordan/ },
-  { slug: "outdoors", label: "Outdoors", query: "camping backpack", match: /tent|backpack|camping|hiking|jacket/ },
-  { slug: "kitchen", label: "Kitchen", query: "espresso machine", match: /espresso|coffee|blender|air fryer|kitchen|cookware/ },
-  { slug: "home", label: "Home", query: "robot vacuum", match: /vacuum|lamp|chair|desk|mattress|purifier/ },
-  { slug: "toys", label: "Toys", query: "building blocks set", match: /lego|toy|puzzle|board game|building (set|block)/ },
+  { slug: "headphones", label: "Headphones", query: "wireless noise cancelling headphones", popular: ["Sony WH-1000XM6", "JBL Tune 770NC"] as string[], match: /headphone|earbud|earphone|airpods|headset/ },
+  { slug: "laptops", label: "Laptops", query: "laptop computer", popular: [] as string[], match: /laptop|macbook|notebook computer|chromebook/ },
+  { slug: "phones", label: "Phones", query: "unlocked smartphone", popular: [] as string[], match: /\bphone|iphone|smartphone|galaxy s\d|pixel \d/ },
+  { slug: "tvs", label: "TVs", query: "4k smart tv", popular: ["Samsung S95H 65 OLED TV", "Samsung QN65S90HAEXZC"] as string[], match: /\btv\b|television|\boled\b/ },
+  { slug: "monitors", label: "Monitors", query: "computer monitor", popular: ["Dell S2725 monitor"] as string[], match: /monitor/ },
+  { slug: "gaming", label: "Gaming", query: "gaming console accessories", popular: ["Xbox wireless controller", "Nintendo Switch 2"] as string[], match: /gaming|console|playstation|xbox|nintendo|\bps5\b/ },
+  { slug: "storage", label: "Storage", query: "external ssd", popular: ["Samsung 990 Pro 2TB", "Crucial X9 1TB"] as string[], match: /\bssd\b|hard drive|memory card|\bnas\b/ },
+  { slug: "shoes", label: "Shoes", query: "running shoes", popular: ["On Cloud 6", "Hoka Clifton 10"] as string[], match: /shoe|sneaker|boot|air force|jordan/ },
+  { slug: "outdoors", label: "Outdoors", query: "camping backpack", popular: ["Garmin inReach Mini 2", "Osprey Atmos AG 65"] as string[], match: /tent|backpack|camping|hiking|jacket/ },
+  { slug: "kitchen", label: "Kitchen", query: "espresso machine", popular: ["Breville Barista Express", "Ninja Creami"] as string[], match: /espresso|coffee|blender|air fryer|kitchen|cookware/ },
+  { slug: "home", label: "Home", query: "robot vacuum", popular: [] as string[], match: /vacuum|lamp|chair|desk|mattress|purifier/ },
+  { slug: "toys", label: "Toys", query: "building blocks set", popular: ["LEGO 10316", "Catan board game"] as string[], match: /lego|toy|puzzle|board game|building (set|block)/ },
 ] as const;
+/**
+ * What the deals pages check. Deals need several stores selling the same thing, so products we found
+ * widely sold in Canada (December 2026) go first. Nothing about their price is assumed.
+ */
+export const dealQueries = (cats: readonly { query: string; popular: string[] }[]) =>
+  cats.length === 1 ? [...cats[0].popular, cats[0].query] : [...new Set([...cats.map((c) => c.popular[0] ?? c.query), ...cats.slice(0, 2).map((c) => c.query)])];
 export type CategorySlug = (typeof CATEGORIES)[number]["slug"];
 export const categoryOf = (text: string) => CATEGORIES.find((c) => c.match.test(fold(text)))?.slug;
 

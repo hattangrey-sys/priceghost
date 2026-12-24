@@ -1,7 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
-  bigint, boolean, check, index, integer, jsonb, pgEnum, pgTable, primaryKey, real, smallint, text, timestamp, uniqueIndex, uuid,
-} from "drizzle-orm/pg-core";
+  bigint, boolean, check, index, integer, jsonb, pgEnum, pgTable, primaryKey, real, smallint, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true });
 const created = () => ts("created_at").notNull().defaultNow();
@@ -114,6 +113,8 @@ export const productSources = pgTable("product_sources", {
   source: text("source").notNull(),
   externalId: text("external_id").notNull(),
   productId: uuid("product_id").notNull().references(() => products.id, { onDelete: "cascade" }),
+  /** Set when this record was joined to one version of a product another record created. */
+  variantId: uuid("variant_id").references((): AnyPgColumn => productVariants.id, { onDelete: "cascade" }),
   createdAt: created(),
 }, (t) => [primaryKey({ columns: [t.source, t.externalId] }), index("product_sources_product_idx").on(t.productId)]);
 
@@ -139,6 +140,13 @@ export const retailers = pgTable("retailers", {
   name: text("name").notNull(),
   createdAt: created(),
 });
+
+/** Times a store asked far less than most others for one product. Two different products and we stop trusting its prices. */
+export const retailerFlags = pgTable("retailer_flags", {
+  retailerId: uuid("retailer_id").notNull().references(() => retailers.id, { onDelete: "cascade" }),
+  productId: uuid("product_id").notNull().references(() => products.id, { onDelete: "cascade" }),
+  seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.retailerId, t.productId] })]);
 
 export const conditionEnum = pgEnum("condition", ["new", "refurbished", "used", "unknown"]);
 export const availabilityEnum = pgEnum("availability", ["in_stock", "out_of_stock", "preorder", "backorder", "unknown"]);

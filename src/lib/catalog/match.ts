@@ -3,8 +3,8 @@
  * "exact match" makes someone buy the wrong thing, a missed one only hides an offer.
  */
 const TIER_WORDS = ["pro", "max", "plus", "mini", "ultra", "air", "lite", "se", "fe", "slim", "elite", "oled", "digital", "kids", "junior", "women", "men"];
-const ACCESSORY = /\b(case|cases|cover|covers|skin|skins|screen protector|protector|tempered glass|replacement|spare|charger for|cable for|strap|band for|ear ?pads?|ear ?cushions?|holder|mount for|stand for|sticker|decal|sleeve|pouch|compatible with|adapter for|parts?|battery for|remote for|filter for|carrying)\b/i;
-const FOR_DEVICE = /\bfor\s+(the\s+)?(apple|iphone|ipad|samsung|galaxy|sony|nintendo|playstation|xbox|macbook|airpods|bose|google|pixel|dyson|lego)\b/i;
+const ACCESSORY = /\b(case|cases|cover|covers|skin|skins|screen protector|protector|tempered glass|replacement|spare|charger for|cable for|strap|band for|ear ?pads?|ear ?cushions?|holder|mount for|stand for|sticker|decal|sleeve|pouch|compatible with|adapter for|parts?|battery for|remote for|filter for|carrying|wall mount|display case|(?<!with |with a |and |includes |\+ )display stand|support mural|support pour|étui|etui|housse|coque|vitrine|présentoir|protecteur|pièce de rechange)(?![\p{L}])/iu;
+const FOR_DEVICE = /\b(?:for|pour)\s+(the\s+)?(apple|iphone|ipad|samsung|galaxy|sony|nintendo|playstation|xbox|macbook|airpods|bose|google|pixel|dyson|lego)\b/i;
 const UNIT = /^\d+(\.\d+)?(gb|tb|mb|in|inch|cm|mm|ml|l|oz|w|hz|k|g|kg|lb|lbs|mah|pack|pc|pcs|mp|fps|v|ft|m)$/;
 const STOP = new Set(["the", "a", "an", "and", "or", "with", "for", "of", "in", "on", "to", "new", "by", "best", "cheap", "cheapest", "buy", "from"]);
 
@@ -62,6 +62,23 @@ export function conflict(a: string, b: string): string | null {
   return null;
 }
 
+const COLOURS: Record<string, string> = Object.fromEntries(Object.entries({
+  black: "black noir negro schwarz", white: "white blanc blanco pearl ivory", red: "red rouge rot rojo", blue: "blue bleu navy azul chambray",
+  green: "green vert olive", silver: "silver argent stainless inox", gray: "gray grey gris graphite charcoal slate", beige: "beige sand sable tan taupe cream",
+  pink: "pink rose blush", orange: "orange", yellow: "yellow jaune", purple: "purple violet lavender", brown: "brown brun marron",
+}).flatMap(([k, words]) => words.split(" ").map((w) => [w, k])));
+const coloursIn = (s: string) => new Set(fold(s.replace(/[/|]/g, " ")).split(/[^a-z]+/).map((w) => COLOURS[w]).filter(Boolean));
+
+/**
+ * Catalogues sometimes file a red one under black. True when a store's own words name only other colours.
+ * `product` is the shared title, which store titles often repeat, so it's removed before looking.
+ */
+export function colourClash(product: string, variant: string, store: string): boolean {
+  const own = coloursIn(store.startsWith(product) ? store.slice(product.length) : store);
+  const labelled = coloursIn(variant), want = labelled.size ? labelled : coloursIn(product);
+  return own.size > 0 && want.size > 0 && ![...own].some((c) => want.has(c));
+}
+
 /* ── Variants ── */
 const OPTION_ALIAS: Record<string, string> = {
   colour: "color", colors: "color", colours: "color", finish: "color", "color name": "color",
@@ -73,7 +90,7 @@ export function variantKey(options: { name: string; label: string }[]): string {
       const n = fold(o.name);
       return [OPTION_ALIAS[n] ?? n, fold(o.label)] as const;
     })
-    .filter(([n, v]) => n && v && v !== "default title" && v !== "default" && n !== "condition")
+    .filter(([n, v]) => n && v && v !== "default title" && v !== "default" && !/\b(condition|grade|grading|etat)\b/.test(n))
     .sort((x, y) => (x[0] < y[0] ? -1 : 1));
   return parts.length ? parts.map(([n, v]) => `${n}=${v}`).join("|") : "default";
 }
@@ -90,4 +107,31 @@ export function normalizeGtin(raw: string): string | null {
   const checkDigit = digits.pop()!;
   const sum = digits.reverse().reduce((s, n, i) => s + n * (i % 2 === 0 ? 3 : 1), 0);
   return (10 - (sum % 10)) % 10 === checkDigit && !/^0+$/.test(d) ? d.padStart(14, "0") : null;
+}
+
+/** Only brands we know, and only at the start of a title. A wrong brand is worse than none. */
+const BRANDS = ["Acer", "Adidas", "Anker", "Apple", "Arc'teryx", "Asics", "Asus", "Beats", "Birkenstock", "Bissell", "Black+Decker", "Bose", "Bosch", "Braun", "Breville", "Brother", "Canon", "Casio", "Columbia", "Corsair", "Cosori", "Crocs", "Cuisinart", "De'Longhi", "Dell", "DeWalt", "DJI", "Dreame", "Dyson", "Ecovacs", "Epson", "Eufy", "Fitbit", "Fujifilm", "Garmin", "GoPro", "Google", "Hamilton Beach", "Hisense", "Hoka", "Hoover", "HP", "HyperX", "Instant Pot", "iRobot", "JBL", "Jordan", "Keychron", "Keurig", "KitchenAid", "Le Creuset", "LEGO", "Lenovo", "LG", "Lodge", "Logitech", "Lululemon", "Makita", "Microsoft", "Milwaukee", "MOVA", "MSI", "Nespresso", "New Balance", "Nike", "Nikon", "Ninja", "Nintendo", "Osprey", "Panasonic", "Patagonia", "Philips", "Proscenic", "Puma", "Razer", "Reebok", "Roborock", "Roku", "Samsung", "SanDisk", "Seagate", "Sennheiser", "Shark", "Sonos", "Sony", "SteelSeries", "TCL", "The North Face", "Tineco", "TP-Link", "UGG", "Vans", "Vitamix", "Western Digital", "Yeti"];
+const plain = (s: string) => ` ${fold(s.replace(/[®™©]/g, " "))} `;
+const BRAND_KEYS = BRANDS.map((b) => [plain(b), b] as const);
+export function brandFrom(title: string): string | null {
+  // Allow a few leading words such as "Men's" or "Certified Refurbished".
+  const head = ` ${plain(title).trim().split(" ").slice(0, 4).join(" ")} `;
+  return BRAND_KEYS.map(([k, b]) => [head.indexOf(k), b] as const).filter(([i]) => i >= 0).sort((a, b) => a[0] - b[0])[0]?.[1] ?? null;
+}
+
+/**
+ * A maker's complete part number, such as "QN65S90HAEXZC" or "WH1000XM6B", which names one exact
+ * version. Shorter model numbers don't: "WH-1000XM6" comes in several colours. Returns "brand:part".
+ */
+export function partKey(title: string): string | null {
+  if (isAccessory(title) || /\b(bundle|combo|kit|lot of|set of|with free|ensemble)\b|\s\+\s/i.test(title)) return null;
+  const all = plain(title), brands = BRAND_KEYS.filter(([k]) => all.includes(k));
+  // A LEGO set number is just as exact, as long as it's the set and not a piece of it.
+  if (all.includes(" lego ")) {
+    const sets = new Set(tokens(title).filter((t) => /^[1-9]\d{4}$/.test(t)));
+    return sets.size === 1 && !/minifig|figure only|instructions|manual|light|led\b|incomplete|without|no box|moc\b|support|mural|mount|acrylic|acrylique|alternative|compatible/i.test(title) ? `lego:${[...sets][0]}` : null;
+  }
+  const parts = new Set(tokens(title).filter((t) => /^[a-z][a-z0-9]{9,}$/.test(t) && !/^(ddr|usb|hdmi|wifi|gen|pcie|type|ip)/.test(t)
+    && (t.match(/\d/g) ?? []).length >= 3 && (t.match(/[a-z]/g) ?? []).length >= 3 && (t.match(/\d+/g) ?? []).length >= 2 && !/[a-z]{7}/.test(t)));
+  return brands.length === 1 && parts.size === 1 ? `${brands[0][1].toLowerCase()}:${[...parts][0]}` : null;
 }

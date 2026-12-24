@@ -1,3 +1,4 @@
+import { checkPrice } from "@/lib/catalog/check";
 import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db, schema as t } from "@/db";
@@ -125,6 +126,53 @@ describe("matching across sources", () => {
     await ingest("fixture", "CA", [product({ externalId: "f" }, [offer({ externalId: "f1" })])]);
     expect(await db.$count(t.priceObservations)).toBe(1);
   });
+  it("ignores placeholder prices and won't crown a price far below the rest", async () => {
+    const at = (n: number, price: number) => offer({ externalId: `o${n}`, retailer: { name: `S${n}`, domain: `s${n}.example` }, price });
+    expect(await ingest("feed:a", "CA", [product({}, [at(1, 1), at(2, 77777700)])])).toEqual([]);
+    const [id] = await ingest("feed:a", "CA", [product({}, [at(1, 900), at(2, 5000), at(3, 5200), at(4, 5400)])]);
+    const p = (await getProduct(id, "CA"))!;
+    expect(p.variant.best?.price).toBe(5000);
+    expect(p.variant.offers.find((o) => o.price === 900)?.suspicious).toBe("price");
+  });
+  it("stops trusting a store that undercuts everyone on two other products", async () => {
+    const at = (p: string, n: number, price: number) => offer({ externalId: `${p}${n}`, retailer: { name: `S${n}`, domain: `s${n}.example` }, price });
+    const rows = (p: string, low: number) => product({ externalId: p, title: `Set ${p}` }, [at(p, 1, low), at(p, 2, 50000), at(p, 3, 51000), at(p, 4, 52000)]);
+    await ingest("feed:a", "CA", [rows("aa", 9000), rows("bb", 8000)]);
+    const [id] = await ingest("feed:a", "CA", [product({ externalId: "cc", title: "Set cc" }, [at("cc", 1, 40000), at("cc", 2, 50000)])]);
+    const p = (await getProduct(id, "CA"))!;
+    expect(p.variant.offers.find((o) => o.retailer.name === "S1")?.suspicious).toBe("store");
+    expect(p.variant.best?.price).toBe(50000);
+  });
+  it("won't score or recommend when stores split into two camps", async () => {
+    const at = (n: number, price: number) => offer({ externalId: `x${n}`, retailer: { name: `S${n}`, domain: `s${n}.example` }, price });
+    const [id] = await ingest("feed:a", "CA", [product({ externalId: "split" }, [at(1, 8500), at(2, 21800), at(3, 21900)])]);
+    const p = (await getProduct(id, "CA"))!;
+    expect(p.variant.score.status).toBe("insufficient"); expect(p.variant.split?.kind).toBe("split");
+    expect(p.variant.verdict).toMatch(/won't call this a deal/); expect(checkPrice(p, 9000).better).toBeNull();
+  });
+  it("asks for every store of the colour someone picks", async () => {
+    const card = await qc900(), p = (await getProduct(card.id, "CA"))!, sand = p.variants.find((v) => v.label === "Sand")!;
+    expect(sand.from).toBeNull();
+    const s = (await getProduct(card.id, "CA", { variantId: sand.id }))!;
+    expect(s.variant.label).toBe("Sand"); expect(s.variant.offers).toHaveLength(3);
+  });
+  it("joins lone listings that share a complete part number, and keeps them joined on refresh", async () => {
+    const lone = (id: string, title: string, price: number) => product({ externalId: id, title, clustered: true }, [offer({ externalId: `${id}-o`, title, retailer: { name: id, domain: `${id}.example` }, price })]);
+    const list = [lone("aa", "Sony WH-1000XM6/B Wireless Headphones", 47800), lone("bb", "Sony WH1000XM6/B | Écouteurs sans fil", 47999), lone("cc", "Sony WH-1000XM6/S Wireless Headphones", 47700)];
+    const ids = await ingest("feed:a", "CA", list);
+    expect(ids).toHaveLength(2);
+    expect(await ingest("feed:a", "CA", list)).toEqual(ids);
+    const p = (await getProduct(ids[0], "CA"))!;
+    expect(p.variant.offers.map((o) => o.price).sort()).toEqual([47800, 47999]);
+    expect(p.variants).toHaveLength(1);
+  });
+  it("opens a pasted link on the colour it was for", async () => {
+    const p = (await getProduct((await qc900()).id, "CA"))!, sand = p.variants.find((v) => v.label === "Sand")!;
+    const url = (await getProduct(p.id, "CA", { variantId: sand.id }))!.variant.offers[0].url;
+    const r = await search({ q: url, market: "CA" });
+    expect(r.cards.map((c) => c.variantLabel)).toEqual(["Sand"]);
+  });
+  it("finds nothing for nonsense", async () => expect((await search({ q: "zzqx blorptang", market: "CA" })).cards).toEqual([]));
   it("drops offers in the wrong currency", async () => expect(await ingest("feed:a", "CA", [product({}, [offer({ currency: "USD" })])])).toEqual([]));
 });
 

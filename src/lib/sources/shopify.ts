@@ -4,6 +4,8 @@ import { SourceError, type Availability, type Condition, type Market, type Price
 /**
  * Shopify Global Catalog over UCP (JSON-RPC / MCP "tools/call").
  * Groups many merchants' offers under one Universal Product ID, localised by country.
+ * As observed live: search and lookup return one featured offer per product, often in
+ * another currency. Only get_product returns every store, for one option at a time.
  * Response fields are read leniently: unknown keys are ignored and a malformed
  * product is skipped rather than failing the whole search.
  */
@@ -31,6 +33,7 @@ const Product = z.object({
   description: z.object({ plain: z.string().nullish() }).nullish(),
   categories: z.array(Category).nullish(),
   media: z.array(z.object({ url: z.string(), type: z.string().nullish() })).nullish(),
+  options: z.array(z.object({ name: z.string(), values: z.array(z.object({ label: z.string() })) })).nullish(),
   rating: z.object({ value: z.number(), scale_max: z.number(), count: z.number().nullish() }).nullish(),
   metadata: z.object({ tech_specs: z.array(z.unknown()).nullish(), top_features: z.array(z.unknown()).nullish(), attributes: z.array(z.unknown()).nullish() }).nullish(),
   variants: z.array(z.unknown()).default([]),
@@ -45,7 +48,14 @@ function httpsUrl(u: string | null | undefined): string | null {
   } catch { return null; }
 }
 
-function condition(c: string[] | null | undefined): Condition {
+/** Some stores leak their system's own codes into option labels. */
+const CODES = /_\d{3,}:|\|\w+_\w+:/;
+const CONDITION_OPTION = /\b(condition|état|etat|grade|grading)\b/i;
+const GRADE = /^(like new|mint|excellent|very good|great|good|fair|acceptable|[abc]\+?)$/i;
+/** Stores often label open-box and refurbished stock "new", and only say otherwise in the title or an option. */
+function condition(c: string[] | null | undefined, said = ""): Condition {
+  if (/refurbish|renewed|reconditionn|open[\s-]?box|boîte ouverte/i.test(said)) return "refurbished";
+  if (/pre-?owned|second-?hand|usagé|\bused\b/i.test(said)) return "used";
   const s = new Set((c ?? []).map((x) => x.toLowerCase()));
   if (s.has("refurbished")) return "refurbished";
   if (s.has("used") || s.has("secondhand")) return "used";
@@ -59,6 +69,13 @@ function availability(a: RawVariant["availability"]): Availability {
   return a?.available === true ? "in_stock" : a?.available === false ? "out_of_stock" : "unknown";
 }
 
+const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", rsquo: "’", lsquo: "‘", ldquo: "“", rdquo: "”", reg: "®", trade: "™", deg: "°" };
+/** The field is called "plain" but carries the store's HTML. */
+export function plainText(html: string): string {
+  return html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>|<\/(p|li|h\d|div|tr)>/gi, "\n").replace(/<[^>]*>/g, " ")
+    .replace(/&#(\d+);/g, (_, n) => (Number(n) < 0x110000 ? String.fromCodePoint(Number(n)) : "")).replace(/&([a-z]+);/gi, (m, n) => ENTITY[n.toLowerCase()] ?? m)
+    .replace(/[ \t\u00a0\u202f]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+}
 function named(list: unknown[] | null | undefined): { name: string; value: string }[] {
   const out: { name: string; value: string }[] = [];
   for (const x of list ?? []) {
@@ -97,9 +114,9 @@ export function mapProduct(raw: unknown): SourceProduct | null {
       url,
       imageUrl: httpsUrl(x.media?.find((m) => (m.type ?? "image") === "image")?.url),
       retailer: { name: x.seller?.name?.trim() || domain, domain },
-      options: (x.options ?? []).filter((o) => o.label.toLowerCase() !== "default title"),
+      options: (x.options ?? []).filter((o) => o.label.toLowerCase() !== "default title" && !CONDITION_OPTION.test(o.name.trim()) && !CODES.test(o.label)),
       identifiers: (x.barcodes ?? []).filter((b) => /^(upc|ean|gtin|isbn|jan)/i.test(b.type)).map((b) => ({ type: "gtin" as const, value: b.value })),
-      condition: condition(x.condition),
+      condition: (x.options ?? []).some((o) => CONDITION_OPTION.test(o.name) && GRADE.test(o.label.trim())) ? "used" : condition(x.condition, [d.title, x.title, ...(x.options ?? []).map((o) => o.label)].join(" ")),
       availability: availability(x.availability),
       price: x.price.amount,
       listPrice: x.list_price && x.list_price.currency === x.price.currency && x.list_price.amount > x.price.amount ? x.list_price.amount : null,
@@ -120,22 +137,35 @@ export function mapProduct(raw: unknown): SourceProduct | null {
     brand: attrs.find((a) => a.name.toLowerCase() === "brand")?.value ?? null,
     model: null,
     category: cat?.value ?? null,
-    description: d.description?.plain?.slice(0, 2000) ?? null,
+    description: plainText(d.description?.plain ?? "").slice(0, 2000) || null,
     imageUrl: httpsUrl(d.media?.find((m) => (m.type ?? "image") === "image")?.url) ?? offers[0]?.imageUrl ?? null,
     specs: specs.length ? specs : attrs,
     features: (d.metadata?.top_features ?? []).filter((f): f is string => typeof f === "string").slice(0, 6),
     rating: d.rating && d.rating.count ? { value: (d.rating.value / d.rating.scale_max) * 5, count: d.rating.count } : null,
     offers,
+    optionValues: (d.options ?? []).filter((o) => !CONDITION_OPTION.test(o.name.trim())).map((o) => ({ name: o.name, values: o.values.map((v) => v.label).filter((v) => v.toLowerCase() !== "default title" && !CODES.test(v)) })).filter((o) => o.values.length),
   };
 }
 
-export type ShopifyConfig = { id?: string; label?: string; url: string; token: string; profileUrl: string; enabled: boolean };
+/** How many search results get every store's price, at one request each. */
+const EXPAND = 6;
+
+export type ShopifyConfig = { retryMs?: number; id?: string; label?: string; url: string; token: string; profileUrl: string; enabled: boolean };
 
 export function shopifySource(cfg: ShopifyConfig): PriceSource {
   const id = cfg.id ?? "shopify";
   let rpc = 0;
 
   async function call(tool: string, catalog: Record<string, unknown>, signal?: AbortSignal): Promise<unknown[]> {
+    try { return await once(tool, catalog, signal); }
+    catch (e) {
+      // Refusals here are brief. One more try after a short, uneven pause clears most of them.
+      if (!(e instanceof SourceError) || e.kind !== "rate_limited" || signal?.aborted) throw e;
+      await new Promise((r) => setTimeout(r, cfg.retryMs ?? 700 + Math.random() * 800));
+      return once(tool, catalog, signal);
+    }
+  }
+  async function once(tool: string, catalog: Record<string, unknown>, signal?: AbortSignal): Promise<unknown[]> {
     let res: Response;
     try {
       res = await fetch(cfg.url, {
@@ -168,27 +198,51 @@ export function shopifySource(cfg: ShopifyConfig): PriceSource {
     return out;
   };
 
+  const detail = async (ext: string, m: Market, selected?: { name: string; label: string }[], signal?: AbortSignal) => {
+    const raw = await call("get_product", { id: ext, context: ctx(m), filters: { available: true, ships_to: { country: m } }, ...(selected?.length ? { selected } : {}) }, signal);
+    const p = raw.length ? mapProduct(raw[0]) : null;
+    return p && { ...p, complete: true };
+  };
+  /** Swaps featured offers for every store's, for the results people will actually look at. */
+  const expand = async (list: SourceProduct[], m: Market, signal?: AbortSignal) =>
+    [...(await Promise.all(list.slice(0, EXPAND).map((p) => detail(p.externalId, m, undefined, signal).then((d) => (d?.offers.length ? d : p), () => p)))), ...list.slice(EXPAND)];
+  const limit = cfg.token ? 30 : 10; // keyless calls are capped at 10
+
   return {
     id,
     label: cfg.label ?? "Shopify Catalog",
     configured: () => cfg.enabled && !!cfg.profileUrl,
     async search(input: SearchInput, signal) {
       const price = input.minPrice != null || input.maxPrice != null ? { price: { ...(input.minPrice != null ? { min: input.minPrice } : {}), ...(input.maxPrice != null ? { max: input.maxPrice } : {}) } } : {};
-      return map(await call("search_catalog", {
+      const ask = (filters: object) => call("search_catalog", {
         ...(input.query ? { query: input.query } : {}),
         ...(input.image ? { like: [{ image: { content_type: input.image.mediaType, data: input.image.base64 } }] } : {}),
         context: ctx(input.market),
-        filters: { available: true, ships_to: { country: input.market }, ...price },
-        pagination: { limit: Math.min(input.limit ?? 30, 50) },
-      }, signal));
+        filters: { available: true, ships_to: { country: input.market }, ...price, ...filters },
+        pagination: { limit: Math.min(input.limit ?? limit, limit) },
+      }, signal);
+      // The open search finds the big product groups; the second one finds more stores inside the country.
+      const [all, home] = await Promise.all([ask({}), ask({ ships_from: [{ country: input.market }] }).catch(() => [])]);
+      const found = [...new Map([...all, ...home].map(mapProduct).filter((p): p is SourceProduct => !!p && p.offers.length > 0).map((p) => [p.externalId, p])).values()];
+      return expand(found, input.market, signal);
     },
     lookup,
+    detail,
     byGtin: async (gtin, m, signal) => {
       // Text search is not a barcode index, so only keep results that state this exact GTIN.
       const hits = map(await call("search_catalog", { query: gtin, context: ctx(m), filters: { available: true, ships_to: { country: m } }, pagination: { limit: 10 } }, signal));
       const norm = (s: string) => s.replace(/\D/g, "").padStart(14, "0");
-      return hits.filter((p) => p.offers.some((o) => o.identifiers.some((i) => norm(i.value) === norm(gtin))));
+      return expand(hits.filter((p) => p.offers.some((o) => o.identifiers.some((i) => norm(i.value) === norm(gtin)))), m, signal);
     },
-    byUrl: async (url, m, signal) => (/\/products\/[^/?#]+/.test(url) ? lookup([url], m, signal) : []),
+    byUrl: async (link, m, signal) => {
+      const u = new URL(link), handle = u.pathname.match(/\/products\/([^/]+)/)?.[1], variant = u.searchParams.get("variant");
+      if (!handle) return [];
+      const host = (s: string) => s.replace(/^www\./, "").toLowerCase();
+      let hit = /^\d{6,}$/.test(variant ?? "") ? (await lookup([`gid://shopify/ProductVariant/${variant}`], m, signal))[0] : undefined;
+      // The catalogue has no link lookup, so search the words in the link and accept only that same store page.
+      hit ??= map(await call("search_catalog", { query: decodeURIComponent(handle).replace(/[-_]+/g, " "), context: ctx(m), filters: { available: false, ships_to: { country: m } }, pagination: { limit: 10 } }, signal))
+        .find((p) => p.offers.some((o) => { const x = new URL(o.url); return host(x.hostname) === host(u.hostname) && x.pathname.includes(`/products/${handle}`); }));
+      return hit ? [(await detail(hit.externalId, m, hit.offers[0].options, signal).catch(() => null)) ?? hit] : [];
+    },
   };
 }

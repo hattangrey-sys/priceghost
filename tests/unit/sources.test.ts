@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ebayCondition, mapEbayItem } from "@/lib/sources/ebay";
 import { csvRows, feedProducts, FeedConfig } from "@/lib/sources/feed";
 import { freshness, policyFor } from "@/lib/sources/policy";
-import { mapProduct } from "@/lib/sources/shopify";
+import { mapProduct, shopifySource } from "@/lib/sources/shopify";
+import { brandFrom, partKey } from "@/lib/catalog/match";
 import { ungroundedAmounts } from "@/lib/ai/grounding";
 import { evaluateWatch } from "@/lib/watch";
 import { planFromSubscription } from "@/lib/plans";
@@ -20,6 +21,47 @@ describe("Shopify mapping", () => {
     const p = mapProduct({ id: "1", title: "T", variants: [{ ...variant, requires: { selling_plan: true } }, { ...variant, url: "javascript:alert(1)" }, { nonsense: 1 }, { ...variant, price: { amount: 0, currency: "CAD" } }] })!;
     expect(p.offers).toHaveLength(0);
     expect(mapProduct({ bad: true })).toBeNull();
+  });
+});
+describe("Shopify quirks seen in live data", () => {
+  const one = (over: object, p: object = {}) => mapProduct({ id: "1", title: "Headphones", ...p, variants: [{ ...variant, condition: ["new"], ...over }] })!;
+  it("doesn't call open-box stock new, whatever the condition field says", () => {
+    const p = one({ options: [{ name: "Color", label: "Black" }, { name: "Condition", label: "Open Box (1 Year Warranty)" }] });
+    expect(p.offers[0]).toMatchObject({ condition: "refurbished", options: [{ name: "Color", label: "Black" }] });
+    expect(one({}, { title: "【Certified Refurbished 90% New】 Robot Vacuum" }).offers[0].condition).toBe("refurbished");
+    expect(one({}).offers[0].condition).toBe("new");
+  });
+  it("treats a cosmetic grade as used", () => expect(one({ options: [{ name: "Storage", label: "256GB" }, { name: "Cosmetic condition", label: "Good" }] }).offers[0]).toMatchObject({ condition: "used", options: [{ name: "Storage", label: "256GB" }] }));
+  it("turns store HTML into text", () => expect(one({}, { description: { plain: "<h2>Quiet</h2><ul><li><strong>38&nbsp;h</strong> &amp; more</li></ul><script>x()</script>" } }).description).toBe("Quiet\n38 h & more"));
+  it("keeps the options it has no offer for, but not condition", () => expect(one({}, { options: [{ name: "Color", values: [{ label: "Black" }, { label: "Blue" }] }, { name: "Condition", values: [{ label: "New" }] }] }).optionValues).toEqual([{ name: "Color", values: ["Black", "Blue"] }]));
+  it("joins on complete part numbers only", () => {
+    expect(partKey("Samsung QN65S90HAEXZC 65\" OLED 4K Smart TV")).toBe("samsung:qn65s90haexzc");
+    expect(partKey("Sony WH-1000XM6/B Wireless Headphones - 2025")).toBe(partKey("Sony WH1000XM6/B | Écouteurs sans fil - Noir"));
+    expect(partKey("Sony WH-1000XM6/S Headphones")).not.toBe(partKey("Sony WH-1000XM6/B Headphones"));
+    for (const x of ["Sony WH-1000XM6 Headphones", "Case for Sony WH1000XM6/B", "Sony WH1000XM6/B + Speaker", "Corsair DDR5-6000-CL30 32GB", "Dell monitor 1920x1080p", "Sony black-2025-edition", "QN65S90HAEXZC television"]) expect(partKey(x), x).toBeNull();
+  });
+  it("treats a LEGO set number as exact, but not its pieces", () => {
+    expect(partKey("LEGO® Star Wars Millennium Falcon 75375, 921 pieces")).toBe("lego:75375");
+    expect(partKey("LEGO 75375 Millennium Falcon - Comes with Display Stand")).toBe("lego:75375");
+    for (const x of ["LEGO Han Solo minifigure from 75375", "Light kit for LEGO 75375", "LEGO 75375 and 75376", "Support mural pour LEGO Technic 42143 Ferrari", "Lego 21348 Red Dragon's Tale - Display Stand"]) expect(partKey(x), x).toBeNull();
+  });
+  it("reads a brand only when it knows it", () => {
+    expect(["Sony WH-1000XM6", "Men's Nike Air Force 1", "LEGO® Star Wars 75375", "Écouteur Sony WH-1000XM6"].map(brandFrom)).toEqual(["Sony", "Nike", "LEGO", "Sony"]);
+    expect(brandFrom("Cozy Lamp for desks, fits Sony and Bose")).toBeNull();
+  });
+});
+describe("Shopify rate limit", () => {
+  const src = shopifySource({ enabled: true, url: "https://c.example", profileUrl: "https://p.example", token: "", retryMs: 1 });
+  const ok = () => Response.json({ result: { structuredContent: { products: [{ id: "1", title: "Headphones", variants: [variant] }] } } });
+  afterEach(() => vi.unstubAllGlobals());
+  it("tries once more, then says so", async () => {
+    let n = 0;
+    vi.stubGlobal("fetch", async () => (n++ ? ok() : new Response("", { status: 429 })));
+    expect(await src.lookup!(["1"], "CA")).toHaveLength(1);
+    const always = vi.fn(async () => new Response("", { status: 429 }));
+    vi.stubGlobal("fetch", always);
+    await expect(src.lookup!(["1"], "CA")).rejects.toMatchObject({ kind: "rate_limited" });
+    expect(always).toHaveBeenCalledTimes(2);
   });
 });
 describe("eBay mapping", () => {

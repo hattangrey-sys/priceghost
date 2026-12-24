@@ -91,6 +91,6 @@ Everything else uses server actions in `src/app/actions`, which check the sessio
 
 ## Scaling
 
-Measured on one machine with test data and 20 parallel visitors: landing 117 requests a second, search 70, product pages 49, no errors. Real sources will be slower.
+Measured on one machine with test data and 20 parallel visitors: landing 117 requests a second, search 70, product pages 49, no errors. With live Shopify prices, a first search took 0.6 to 4.7 seconds, mostly between 1 and 2. A repeat within 10 minutes took about 0.2.
 
 The first limit will be source rate limits, not the database. After that, move watch checks to a queue once one run takes more than about four minutes, and add a read replica.

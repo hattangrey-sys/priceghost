@@ -33,12 +33,14 @@ export function ProductCard({ card: c, i = 0, paying, eager }: { card: Card; i?:
               {typical && <p className="text-sm text-muted">Typically {money(typical)}</p>}
               {paying && <p className={cn("text-sm font-medium", c.price < paying.minor ? "text-accent" : "text-soft")}>{c.price < paying.minor ? `${money(paying.minor - c.price)} less than your price` : c.price === paying.minor ? "Same as your price" : "Your price is lower"}</p>}
             </>
-          ) : <p className="text-[0.9375rem] text-muted">No current price</p>}
+          ) : c.usedFrom ? <><p className="price pt-3 text-[1.625rem]">{money(c.usedFrom)}</p><p className="mt-2 text-sm text-muted">Used or refurbished only</p></> : <p className="text-[0.9375rem] text-muted">No current price</p>}
           <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1">
             {c.price != null && <ScoreChip score={c.score} />}
             {c.rating && <span className="inline-flex items-center gap-1 text-sm text-muted"><Star size={13} className="fill-current" aria-hidden="true" /><span className="sr-only">Rated </span>{c.rating.value.toFixed(1)}<span className="sr-only"> of 5</span> ({c.rating.count.toLocaleString("en-CA")})</span>}
           </div>
           {c.relation === "similar" && <p className="mt-1.5 text-sm text-warn">Similar, not the exact item</p>}
+          {c.split && <p className="mt-1.5 text-sm text-warn">Stores disagree widely, check the seller</p>}
+          {c.score.status === "scored" && c.score.tooLow && <p className="mt-1.5 text-sm text-warn">Unusually low, check the seller</p>}
           {c.claim?.verdict === "inflated" && <p className="mt-1.5 text-sm text-warn">Store&apos;s {c.claim.claimedPercent}% off claim looks inflated</p>}
         </div>
       </div>

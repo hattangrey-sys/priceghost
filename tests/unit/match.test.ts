@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { conflict, isAccessory, modelTokens, normalizeGtin, relateToQuery, variantKey } from "@/lib/catalog/match";
+import { colourClash, conflict, isAccessory, modelTokens, normalizeGtin, relateToQuery, variantKey } from "@/lib/catalog/match";
 
 describe("relateToQuery", () => {
   it("accepts the same model written differently", () => {
@@ -40,4 +40,17 @@ it("validates barcode check digits", () => {
   expect(normalizeGtin("036000291453")).toBeNull();
   expect(normalizeGtin("12345")).toBeNull();
   expect(normalizeGtin("000000000000")).toBeNull();
+});
+
+describe("colours that disagree", () => {
+  it.each([
+    ["Vitamix 5200 Blender 64 oz, Black", "", "Vitamix 5200 Blender 64 oz, Black, Vitamix 5200 Professional Blender, Red", true],
+    ["Breville - Barista Express", "Black", "Breville Barista Express - Brushed Stainless", true],
+    ["Cloud 6 W Sand | Sand", "5.5", "Cloud 6 W Sand | Sand, On Cloud 6 (Women's) - Black/White", true],
+    ["Cloud 6 W Sand | Sand", "5.5", "Cloud 6 W Sand | Sand, ON CLOUD 6 TAUPE", false],
+    ["Sony WH-1000XM6", "Black", "Casque WH-1000XM6 (Noir)", false],
+    ["Samsung 65\" TV - Slate Black", "", "Samsung 65\" TV Black", false],
+    ["LEGO Red Dragon's Tale", "", "LEGO Red Dragon's Tale #21348", false],
+    ["Breville Bambino", "Black", "Breville Bambino", false],
+  ])("%s [%s] / %s", (p, v, store, out) => expect(colourClash(p, v, store)).toBe(out));
 });

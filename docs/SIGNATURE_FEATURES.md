@@ -1,12 +1,12 @@
 # Signature features
 
-All seven work with test data. "Real data" says what each needs in production.
+Everything except Ghost History and the AI model has been run with live Shopify prices. "Real data" says what each needs in production.
 
 ## Ghost Score
 
 - **Purpose.** One number, 0 to 100, for how good a price is to pay today.
 - **On screen.** A ruler with the ghost at the score, a verdict in words, and "How we got this".
-- **Logic.** Other stores 45, own history 45, discount claim 10. A missing part is left out and lowers confidence. 20% under the reference scores 100, level scores 50. Without history the score is capped at 79. "Exceptional" needs 60 days of history. It needs at least three stores or two weeks of history. With neither, there's no score.
+- **Logic.** Other stores 45, own history 45, discount claim 10. A missing part is left out and lowers confidence. 20% under the reference scores 100, level scores 50. Without history the score is capped at 79. "Exceptional" needs 60 days of history. It needs at least three stores or two weeks of history. With neither, there's no score. A price under 65% of what the other stores ask, with no history to back it, is capped at 69 and carries a warning.
 - **Backend.** `src/lib/intel/score.ts`, a pure function.
 - **Real data.** Current offers for the exact variant. History where permitted.
 - **Tests.** Boundaries, missing data, stale prices, single stores, and that commission isn't an input.
@@ -50,7 +50,8 @@ All seven work with test data. "Real data" says what each needs in production.
 - **Backend.** `src/lib/intel/verify.ts`.
 - **Real data.** Three other stores, or a month of history.
 - **Tests.** Each verdict, borderline claims, too little evidence.
-- **Limits.** It's a signal for shoppers, not a legal finding about a store. Get legal advice before using it in marketing that names retailers.
+- **Prices that don't add up.** Stores are split at the widest gap in their prices. If most agree on the higher price, the low ones are set aside. If neither side is clearly right, there's no score and we say to check the seller. A store that does this on two other products within 90 days stops counting. We keep the fact, not the price.
+- **Limits.** Price patterns can't prove a shop is fake, and a real clearance can be set aside. It's a signal for shoppers, not a legal finding about a store. Get legal advice before using it in marketing that names retailers.
 
 ## Ghost Compare
 

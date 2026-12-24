@@ -1,7 +1,12 @@
 import http from "node:http";
 import { PRODUCTS, SHOPS, type FxProduct } from "./catalog-data";
 
-/** Speaks the same JSON-RPC tools as Shopify Global Catalog, over invented data. */
+/**
+ * Speaks the same JSON-RPC tools as Shopify Global Catalog, over invented data.
+ * Copies how the live service behaved in December 2026: search and lookup return one featured
+ * offer, get_product returns every store for one option, links aren't accepted as ids, and
+ * keyless pages stop at 10.
+ */
 const port = Number(process.env.FIXTURE_PORT ?? 4010);
 const base = `http://localhost:${port}`;
 const overrides = new Map<string, number>(); // "productId:variantIndex:shop" → price
@@ -19,6 +24,9 @@ const GLYPH: Record<string, string> = {
 };
 const svg = (g: string, hue: number) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><rect width="300" height="300" fill="#fff"/><g fill="hsl(${hue} 18% 80%)" stroke="hsl(${hue} 22% 26%)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">${GLYPH[g] ?? GLYPH.box}</g></svg>`;
 
+/** Store links carry a long number, as real ones do. */
+const linkId = (p: FxProduct, vi: number, shop: number) => String(1_000_000 + PRODUCTS.indexOf(p) * 1000 + vi * 100 + shop);
+
 function toUcp(p: FxProduct) {
   const image = [{ type: "image", url: `${base}/img/${p.glyph}/${p.hue}.svg` }];
   const variants = p.variants.flatMap((v, vi) => v.offers.map((of) => {
@@ -26,14 +34,26 @@ function toUcp(p: FxProduct) {
     const amount = overrides.get(`${p.id}:${vi}:${of.shop}`) ?? of.price;
     return {
       id: `gid://fixture/ProductVariant/${p.id}-${vi}-${of.shop}`, title: v.opts ? Object.values(v.opts).join(" / ") : "Default Title", description: { plain: "" },
-      ...(v.barcode ? { barcodes: [{ type: "UPC", value: v.barcode }] } : {}), url: `https://${shop.domain}/products/${p.id}?variant=${vi}`, checkout_url: `https://${shop.domain}/cart/${vi}:1`,
+      ...(v.barcode ? { barcodes: [{ type: "UPC", value: v.barcode }] } : {}), url: `https://${shop.domain}/products/${slug(p)}?variant=${linkId(p, vi, of.shop)}`, checkout_url: `https://${shop.domain}/cart/${vi}:1`,
       price: { amount, currency: "CAD" }, ...(of.list ? { list_price: { amount: of.list, currency: "CAD" } } : {}), availability: { available: of.stock !== false, status: of.stock === false ? "out_of_stock" : "in_stock" },
       condition: [of.cond ?? "new"], options: Object.entries(v.opts ?? {}).map(([name, label]) => ({ name, label })), media: image, seller: { name: shop.name, domain: shop.domain, url: `https://${shop.domain}` },
     };
   }));
-  return { id: `gid://fixture/p/${p.id}`, title: p.title, description: { plain: p.description }, categories: [{ value: p.cat, taxonomy: "merchant" }], media: image,
+  return { id: `gid://fixture/p/${p.id}`, title: p.title, description: { plain: p.description }, categories: [{ value: p.cat, taxonomy: "merchant" }], media: image, options: optionValues(p),
     ...(p.rating ? { rating: { value: p.rating[0], scale_max: 5, count: p.rating[1] } } : {}),
     metadata: { attributes: [{ name: "Brand", value: p.brand }], tech_specs: Object.entries(p.specs).map(([name, value]) => ({ name, value })), top_features: p.features ?? [] }, variants };
+}
+type Ucp = ReturnType<typeof toUcp>;
+const slug = (p: FxProduct) => p.title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+const optionValues = (p: FxProduct) => {
+  const m = new Map<string, Set<string>>();
+  for (const v of p.variants) for (const [n, l] of Object.entries(v.opts ?? {})) m.set(n, (m.get(n) ?? new Set()).add(l));
+  return [...m].map(([name, l]) => ({ name, values: [...l].map((label) => ({ label })) }));
+};
+const featured = (u: Ucp, id?: string) => ({ ...u, variants: [u.variants.find((v) => v.id === id) ?? u.variants.find((v) => v.availability.available) ?? u.variants[0]] });
+function detail(u: Ucp, selected?: { name: string; label: string }[]) {
+  const want = selected ?? featured(u).variants[0].options;
+  return { ...u, variants: u.variants.filter((v) => want.every((w) => v.options.some((o) => o.name === w.name && o.label === w.label))) };
 }
 const words = (s: string) => s.toLowerCase().replace(/([a-z])-(\d)/g, "$1$2").split(/[^a-z0-9]+/).filter((w) => w.length > 1);
 
@@ -66,7 +86,13 @@ http.createServer(async (req, res) => {
         .filter((x) => x.s >= Math.max(1, Math.ceil(q.length * 0.4))).sort((x, y) => y.s - x.s).map((x) => x.p);
     }
     const { min = 0, max = Infinity } = c.filters?.price ?? {};
-    found = found.filter((p) => toUcp(p).variants.some((v) => v.price.amount >= min && v.price.amount <= max)).slice(0, c.pagination?.limit ?? 10);
-  } else if (name === "lookup_catalog") found = PRODUCTS.filter((p) => c.ids.some((id: string) => id === `gid://fixture/p/${p.id}` || id.includes(`/products/${p.id}`)));
-  send(200, { jsonrpc: "2.0", id: body.id, result: { structuredContent: { ucp: { version: "2026-08-25" }, products: found.map(toUcp) } } });
+    found = found.filter((p) => toUcp(p).variants.some((v) => v.price.amount >= min && v.price.amount <= max)).slice(0, Math.min(c.pagination?.limit ?? 10, 10));
+  } else if (name === "lookup_catalog" || name === "get_product") {
+    const ids: string[] = c.ids ?? [c.id];
+    found = PRODUCTS.filter((p) => ids.some((id) => id === `gid://fixture/p/${p.id}` || toUcp(p).variants.some((v) => v.id === id || id === `gid://shopify/ProductVariant/${v.url.split("variant=")[1]}`)));
+  }
+  const structuredContent = name === "get_product"
+    ? { product: found[0] ? detail(toUcp(found[0]), c.selected) : undefined, messages: found[0] ? [] : [{ type: "info", code: "not_found", content: c.id }] }
+    : { products: found.map((p) => { const u = toUcp(p); return featured(u, u.variants.find((v) => c.ids?.some((id: string) => id.endsWith(`/${v.url.split("variant=")[1]}`)))?.id ?? c.ids?.[0]); }) };
+  send(200, { jsonrpc: "2.0", id: body.id, result: { structuredContent } });
 }).listen(port, () => console.log(`Fixture catalogue on ${base}`));

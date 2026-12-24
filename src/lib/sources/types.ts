@@ -42,6 +42,10 @@ export type SourceProduct = {
   features: string[];
   rating: { value: number; count: number } | null;
   offers: SourceOffer[];
+  /** Set when `offers` is every store the source has for one option, not just a featured one. */
+  complete?: boolean;
+  /** Every option the source lists, including ones it returned no offers for. */
+  optionValues?: { name: string; values: string[] }[];
 };
 
 export type SearchInput = {
@@ -58,6 +62,8 @@ export interface PriceSource {
   label: string;
   configured(): boolean;
   search?(input: SearchInput, signal?: AbortSignal): Promise<SourceProduct[]>;
+  /** Every store's offer for one product, narrowed to the chosen options if given. */
+  detail?(externalId: string, market: Market, selected?: { name: string; label: string }[], signal?: AbortSignal): Promise<SourceProduct | null>;
   /** Refresh known records by the ids this source returned earlier. */
   lookup?(externalIds: string[], market: Market, signal?: AbortSignal): Promise<SourceProduct[]>;
   byGtin?(gtin: string, market: Market, signal?: AbortSignal): Promise<SourceProduct[]>;

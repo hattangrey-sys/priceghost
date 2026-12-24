@@ -38,3 +38,29 @@ export function verifyClaim(input: { price: number; listPrice: number | null; hi
   }
   return { verdict: "unverified", claimedPercent, realPercent: null, reason: "We don't have enough history or other stores to check this claim yet." };
 }
+
+/**
+ * Do the stores disagree so much that they can't all be selling the same thing honestly?
+ * Seen live: a ring of look-alike shops listing a $670 set for $190, enough of them to look like the market,
+ * and the reverse, two resellers asking $218 for an $85 controller.
+ *   "outliers": most stores agree on a higher price, so the low ones are set aside.
+ *   "split": neither side is clearly right, so nothing gets called a deal.
+ */
+export type PriceGroups = { kind: "outliers" | "split"; low: { stores: number; from: number }; high: { stores: number; from: number } };
+export function priceGroups(storePrices: number[]): PriceGroups | null {
+  const s = [...storePrices].sort((a, b) => a - b), n = s.length;
+  if (n < 3) return null;
+  for (let k = n - 1; k >= 1; k--) {
+    const above = n - k;
+    // One dear store on its own is common, so it takes a wider gap to matter.
+    if (s[k] / s[k - 1] < (above === 1 ? 1.8 : 1.5)) continue;
+    // Fake shops can outnumber real ones, so a smaller high group still counts when the low one is under 40% of it.
+    const agreed = above >= 3 && (above >= k || (above * 2 >= k && s[0] < s[k] * 0.4));
+    return { kind: agreed ? "outliers" : "split", low: { stores: k, from: s[0] }, high: { stores: above, from: s[k] } };
+  }
+  return null;
+}
+export function explainSplit(g: PriceGroups, money: (n: number) => string): string {
+  const stores = (x: number) => (x === 1 ? "One store asks" : `${x} stores ask`);
+  return `${stores(g.low.stores)} from ${money(g.low.from)}, while ${g.high.stores === 1 ? "one asks" : `${g.high.stores} ask`} ${money(g.high.from)} or more. Stores this far apart can mean a fake shop, a copy, or an overpriced reseller, so we won't call this a deal. Check the seller before you buy.`;
+}

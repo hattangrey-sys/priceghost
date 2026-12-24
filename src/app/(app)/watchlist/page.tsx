@@ -34,7 +34,7 @@ async function Items({ v, listId, lists }: { v: Viewer; listId: string; lists: {
   const market = await getMarket();
   const rows = await db.select({ w: t.watchItems, pid: t.productVariants.productId, title: t.products.title }).from(t.watchItems).innerJoin(t.productVariants, eq(t.productVariants.id, t.watchItems.variantId)).innerJoin(t.products, eq(t.products.id, t.productVariants.productId)).where(eq(t.watchItems.watchlistId, listId)).orderBy(desc(t.watchItems.createdAt));
   if (!rows.length) return <EmptyState title="Nothing on this list yet" action={<ButtonLink href="/explore" variant="primary">Find something to watch</ButtonLink>}><p>Open a product and choose Watch price. Set the number you&apos;d buy at, and we&apos;ll tell you when it gets there.</p></EmptyState>;
-  const ids = [...new Set(rows.map((r) => r.pid))], problem = await refreshProducts(ids, market), cards = await getCards(ids, market, { variantIds: rows.map((r) => r.w.variantId), includeUsed: v.profile.includeUsed });
+  const ids = [...new Set(rows.map((r) => r.pid))], problem = await refreshProducts(ids, market, rows.map((r) => r.w.variantId)), cards = await getCards(ids, market, { variantIds: rows.map((r) => r.w.variantId), includeUsed: v.profile.includeUsed });
   return (
     <>
       {problem && <Notice tone="warn" className="mb-6">{problem}</Notice>}

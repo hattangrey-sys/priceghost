@@ -7,7 +7,7 @@ import type { ClaimCheck } from "./verify";
  *
  * It is a weighted average of the signals we actually have. A missing signal is
  * left out and lowers confidence; it is never filled in with a guess. Affiliate
- * status is not an input, and score.test.ts proves the type has no room for it.
+ * status is not an input, and intel.test.ts proves the type has no room for it.
  */
 export type ScoreInput = {
   /** Price to judge, including shipping when known. */
@@ -26,7 +26,7 @@ export const CLASSES = ["Exceptional Deal", "Great Deal", "Good Deal", "Fair Pri
 export type DealClass = (typeof CLASSES)[number];
 export type ScorePart = { key: "market" | "history" | "claim"; label: string; score: number; weight: number; note: string };
 export type GhostScore =
-  | { status: "scored"; score: number; classification: DealClass; confidence: "high" | "medium" | "low"; parts: ScorePart[]; missing: string[] }
+  | { status: "scored"; score: number; classification: DealClass; confidence: "high" | "medium" | "low"; parts: ScorePart[]; missing: string[]; tooLow: boolean }
   | { status: "insufficient"; missing: string[] };
 
 export const RULES = {
@@ -37,6 +37,8 @@ export const RULES = {
   /** Without history we can say "good against today's market", never "exceptional". */
   capWithoutHistory: 79,
   exceptionalNeedsSpan: 60,
+  /** A price this far under the typical one, with nothing in its history like it, is as often damaged stock or a bad listing as a bargain. */
+  tooLow: 0.65, tooLowStores: 2, capTooLow: 69,
 } as const;
 
 /** 20% under the reference scores 100, level with it 50, 20% over 0. */
@@ -48,11 +50,12 @@ export function ghostScore(i: ScoreInput): GhostScore {
   const missing: string[] = [];
 
   if (i.otherOffers.length >= RULES.minStores) {
-    const ref = median(i.otherOffers);
+    // This store counts too. If most stores charge the same, that price is normal, not a deal.
+    const ref = median([i.price, ...i.otherOffers]), n = i.otherOffers.length + 1;
     const d = (ref - i.price) / ref;
     parts.push({
       key: "market", label: "Against other stores", weight: RULES.weights.market, score: vsReference(i.price, ref),
-      note: Math.abs(d) < 0.01 ? `Level with the typical price at ${i.otherOffers.length} other stores` : `${pct(d)} ${d > 0 ? "below" : "above"} the typical price at ${i.otherOffers.length} other stores`,
+      note: Math.abs(d) < 0.01 ? `Level with the typical price across ${n} stores` : `${pct(d)} ${d > 0 ? "below" : "above"} the typical price across ${n} stores`,
     });
   } else missing.push(i.otherOffers.length === 0 ? "No other store with this exact product to compare" : "Only one other store has this exact product");
 
@@ -78,6 +81,8 @@ export function ghostScore(i: ScoreInput): GhostScore {
   const hasHistory = parts.some((p) => p.key === "history");
   const hasMarket = parts.some((p) => p.key === "market");
   if (!hasHistory) score = Math.min(score, RULES.capWithoutHistory);
+  const tooLow = i.otherOffers.length >= RULES.tooLowStores && i.price < median(i.otherOffers) * RULES.tooLow && !(hasHistory && i.itemPrice >= h!.low);
+  if (tooLow) score = Math.min(score, RULES.capTooLow);
   if (!i.shippingKnown) missing.push("Shipping cost isn't published, so check it before you pay");
 
   let classification: DealClass =
@@ -87,7 +92,7 @@ export function ghostScore(i: ScoreInput): GhostScore {
   if (hasHistory && score < 60 && h!.spanDays >= 30 && h!.dips >= 2 && h!.cheaperShare >= 0.2) classification = "Wait for a Better Price";
 
   const confidence = hasHistory && hasMarket && h!.spanDays >= 30 && i.shippingKnown ? "high" : hasHistory || i.otherOffers.length >= 4 ? "medium" : "low";
-  return { status: "scored", score, classification, confidence, parts, missing };
+  return { status: "scored", score, classification, confidence, parts, missing, tooLow };
 }
 
 /** The plain-English verdict. Built only from numbers already in the inputs. */
@@ -98,8 +103,10 @@ export function explain(s: GhostScore, i: ScoreInput, money: (n: number) => stri
   if (hist) out.push(`This price is ${hist.note.charAt(0).toLowerCase()}${hist.note.slice(1)}.`);
   if (market) {
     const cheaper = i.otherOffers.filter((o) => o < i.price);
-    out.push(cheaper.length === 0 ? `It's the lowest of the ${i.otherOffers.length + 1} stores we checked.` : `${cheaper.length === 1 ? "One other store is" : `${cheaper.length} other stores are`} cheaper, from ${money(Math.min(...cheaper))}.`);
+    const same = i.otherOffers.filter((o) => o === i.price).length;
+    out.push(cheaper.length === 0 ? `${same ? `${same + 1} stores share the lowest price` : "It's the lowest"} of the ${i.otherOffers.length + 1} ${same ? "" : "stores "}we checked.` : `${cheaper.length === 1 ? "One other store is" : `${cheaper.length} other stores are`} cheaper, from ${money(Math.min(...cheaper))}.`);
   }
+  if (s.tooLow) out.push("That's far less than the other stores ask, so check the condition, the photos and the seller before you buy.");
   if (s.classification === "Wait for a Better Price" && i.history) out.push(`It has dropped at least 10% below its usual price ${i.history.dips} times in the ${i.history.spanDays} days we've watched. That's a pattern, not a promise.`);
   if (i.claim?.verdict === "inflated") out.push(i.claim.reason);
   if (!hist) out.push("We don't have enough price history to say how this compares with past prices.");

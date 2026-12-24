@@ -51,7 +51,7 @@ export const checkWatches = (opts: { limit?: number; force?: boolean } = {}) => 
       const chunk = productIds.slice(i, i + 50);
       const inChunk = group.filter((g) => chunk.includes(g.productId));
       // On a source failure we leave lastCheckedAt alone so the next run retries.
-      if (await refreshProducts(chunk, market)) { failed += inChunk.length; continue; }
+      if (await refreshProducts(chunk, market, inChunk.map((g) => g.w.variantId))) { failed += inChunk.length; continue; }
       for (const g of inChunk) {
         const [card] = await getCards([g.productId], market, { variantIds: [g.w.variantId], includeUsed: g.p.includeUsed });
         const price = card?.variantId === g.w.variantId ? card.price : null;
@@ -69,19 +69,19 @@ export const checkWatches = (opts: { limit?: number; force?: boolean } = {}) => 
           .returning({ id: t.watchItems.id });
         if (!won || !d.notify) continue;
         alerts++;
-        await deliver(g, price, d.kind, card!.retailer ?? "a store");
+        await deliver(g, price, d.kind, card!.retailer ?? "a store", card!.split || (card!.score.status === "scored" && card!.score.tooLow));
       }
     }
   }
   return { due: due.length, checked, alerts, unavailable, failed };
 });
 
-async function deliver(g: { w: typeof t.watchItems.$inferSelect; productId: string; title: string; label: string; p: typeof t.profiles.$inferSelect; email: string; verified: boolean }, price: number, kind: "target" | "drop", store: string) {
+async function deliver(g: { w: typeof t.watchItems.$inferSelect; productId: string; title: string; label: string; p: typeof t.profiles.$inferSelect; email: string; verified: boolean }, price: number, kind: "target" | "drop", store: string, unusual: boolean) {
   const money = (n: number) => formatMoney(n, g.w.currency);
   const name = g.label === "Standard" ? g.title : `${g.title} (${g.label})`;
   const from = g.w.savedPrice && g.w.savedPrice > price ? g.w.savedPrice : null;
   const title = kind === "target" ? `Your price is here: ${money(price)}` : `Price drop: now ${money(price)}`;
-  const body = `${name} is ${money(price)} at ${store}${from ? `, down from ${money(from)} when you saved it` : ""}.`;
+  const body = `${name} is ${money(price)} at ${store}${from ? `, down from ${money(from)} when you saved it` : ""}.${unusual ? " That's far less than other stores ask, so check the seller before you buy." : ""}`;
   const [n] = await db.insert(t.notifications).values({ userId: g.w.userId, kind: `price_${kind}`, title, body, href: `/p/${g.productId}?v=${g.w.variantId}&from=alert`, data: { from: from ?? undefined, to: price, currency: g.w.currency } }).returning({ id: t.notifications.id });
   track("alert_sent", { kind });
   const href = `${env.appUrl}/p/${g.productId}?v=${g.w.variantId}&from=alert`;
@@ -128,6 +128,7 @@ export const purge = () => record("purge", async () => {
   const products = (await db.delete(t.products).where(and(noListings, sql`not ${keep}`, lt(t.products.updatedAt, sql`now() - interval '1 day'`))).returning({ id: t.products.id })).length;
   await db.update(t.products).set({ description: null, imageUrl: null, specs: [], features: [], ratingValue: null, ratingCount: null }).where(and(noListings, keep));
   await db.delete(t.searchCache).where(lt(t.searchCache.expiresAt, new Date()));
+  await db.delete(t.retailerFlags).where(lt(t.retailerFlags.seenAt, sql`now() - interval '90 days'`));
   await db.delete(t.rateLimits).where(lt(t.rateLimits.resetAt, new Date()));
   await db.delete(t.searchHistory).where(lt(t.searchHistory.createdAt, sql`now() - interval '180 days'`));
   await db.delete(t.events).where(lt(t.events.createdAt, sql`now() - interval '400 days'`));

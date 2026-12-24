@@ -30,7 +30,7 @@ export const env = {
   /** Comma list of source ids that have given written permission to retain price history. */
   historyConsent: (process.env.HISTORY_CONSENT_SOURCES ?? "").split(",").map((s) => s.trim()).filter(Boolean),
 
-  anthropic: !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN),
+  anthropic: !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_PROFILE),
   aiModel: process.env.PRICEGHOST_AI_MODEL ?? "claude-opus-5-6",
 
   supportEmail: process.env.SUPPORT_EMAIL ?? "",

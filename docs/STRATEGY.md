@@ -45,7 +45,9 @@ Google can copy any single feature. It has less reason to tell people not to buy
 | **The household budgeter** | Buying many things at once | Ghost Lists, including shipping |
 | **The sceptic** | Has seen too many "70% off" signs | Ghost Verify, with the reasoning shown |
 
-Start with the planner. They return often, the amounts are large enough to care about, and electronics have model numbers, which makes exact matching reliable.
+Start with the planner. They return often and the amounts are large enough to care about.
+
+**Start with coffee gear, toys, outdoor gear and storage.** Live coverage in Canada is strong there today. Phones, laptops and most TVs need a large retailer's feed first, because we usually find only one store.
 
 ## Business model
 

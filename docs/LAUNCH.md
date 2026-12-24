@@ -4,7 +4,8 @@ Targets here are goals to test, not predictions.
 
 ## Before anyone is invited
 
-- [ ] Live prices checked by hand for 50 products. At least 48 exact matches are truly the same product
+- [ ] Live prices checked by hand, on the stores' own pages, for 50 products. At least 48 exact matches are truly the same product. *So far we've only read the listing titles of about 40*
+- [ ] A Shopify token in place, for the higher limits
 - [ ] Shopify's answer on permitted use
 - [ ] At least one large retailer feed approved
 - [ ] A lawyer has reviewed the privacy policy, terms, affiliate disclosure and Ghost Verify wording for Canada

@@ -19,7 +19,7 @@ function brief(c: ProductCard) {
     saving_vs_typical: c.marketMedian && c.price && c.marketMedian > c.price ? m(c.marketMedian - c.price) : null,
     rating: c.rating ? `${c.rating.value.toFixed(1)}/5 from ${c.rating.count} reviews` : "no ratings",
     ghost_score: c.score.status === "scored" ? { score: c.score.score, verdict: c.score.classification, confidence: c.score.confidence, unknowns: c.score.missing } : { verdict: "not enough evidence", unknowns: c.score.missing },
-    match_to_request: c.relation, specs_as_listed: c.specs.slice(0, 14),
+    match_to_request: c.relation, specs_as_listed: c.specs.slice(0, 14), features_as_listed: c.features.slice(0, 5),
   };
 }
 
