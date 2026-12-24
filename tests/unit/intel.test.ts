@@ -162,3 +162,9 @@ describe("stores that disagree", () => {
     for (const p of [[478, 479, 480, 518, 549, 600, 656], [750, 750, 750, 1000, 1434], [80, 106, 110, 126, 142, 185], [100, 300]]) expect(priceGroups(p), String(p)).toBeNull();
   });
 });
+
+describe("a price someone was quoted", () => {
+  const base = { price: 29900, itemPrice: 29900, shippingKnown: true, otherOffers: [32999, 34999, 49999, 49999, 49999], regular: null, history: null, claim: null, trust: 100, inStock: true, condition: "new" as const };
+  it("isn't suspicious when a checked store asks nearly the same", () => { expect(ghostScore({ ...base, quoted: true })).toMatchObject({ tooLow: false }); expect(ghostScore(base)).toMatchObject({ tooLow: true }); });
+  it("still is when it's far under everyone", () => expect(ghostScore({ ...base, price: 9900, itemPrice: 9900, quoted: true })).toMatchObject({ tooLow: true, classification: "Suspicious Discount" }));
+});

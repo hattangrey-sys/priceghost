@@ -6,6 +6,8 @@ import { formatMoney } from "../money";
 import { ghostScore, explain, type GhostScore, type ScoreInput } from "../intel/score";
 import { dailyLows, historyStats, type DayPoint, type HistoryStats } from "../intel/stats";
 import { explainSplit, findRegular, setAside, verifyClaim, type ClaimCheck, type PriceGroups, type RegularPrice } from "../intel/verify";
+import { guardedMaker, makerFloor } from "../trust/makers";
+import { floorPrice } from "./floor";
 import { median } from "../intel/math";
 import { valueIndex } from "../intel/compare";
 import { liveSources, policy, sourceById } from "../sources/registry";
@@ -16,7 +18,7 @@ import { viewSeller, type SellerView } from "../trust/service";
 import { MARKETS, SourceError, type Condition, type Market, type SourceProduct } from "../sources/types";
 import type { Topic } from "./departments";
 import { completed, ingest, mapLimit, markComplete, type Shelf } from "./ingest";
-import { measured, modelTokens, namedBrand, normalizeGtin, relateToQuery, tokens, type Relation } from "./match";
+import { fold, measured, modelTokens, namedBrand, normalizeGtin, relateToQuery, tokens, type Relation } from "./match";
 import { parsePastedUrl, parseQuery, type ParsedQuery, type SortKey } from "./query";
 import { unitPrice } from "./facts";
 import { findTopic, phrase } from "./taxonomy";
@@ -40,7 +42,7 @@ export type ProductCard = {
   id: string; variantId: string; variantLabel: string; title: string; brand: string | null; category: string | null; categoryId: string | null; imageUrl: string | null;
   rating: { value: number; count: number } | null; price: number | null; shipping: number | null; listPrice: number | null; currency: string;
   stores: number; retailer: string | null; condition: Condition | null; verifiedAt: string | null; inStock: boolean;
-  score: GhostScore; verdict: string; claim: ClaimCheck | null; marketMedian: number | null; split: boolean; value: number | null; /** No store we compared here is cheaper. One can be, if we know too little about it to suggest it. */ isLowest: boolean;
+  score: GhostScore; verdict: string; claim: ClaimCheck | null; marketMedian: number | null; split: boolean; value: number | null; /** No store we compared here is cheaper. One can be, if we know too little about it to suggest it. */ isLowest: boolean; /** Under half of what the other results for the same named product cost. */ farBelow?: boolean;
   relation: Relation; usedFrom: number | null; specs: { name: string; value: string }[]; features: string[]; aiAllowed: boolean;
   best: Offer | null; usual: Usual | null; regular: RegularPrice | null; lowestSeen: number | null; offers: Offer[];
   /** Price for 100 g, 100 ml or one, where the store states the amount. */
@@ -65,19 +67,22 @@ type ListingRow = typeof t.listings.$inferSelect & { retailer: { id: string; nam
 type VariantRow = typeof t.productVariants.$inferSelect;
 
 /* ───────────── Loading ───────────── */
-async function loadListings(where: { productIds: string[] }, market: Market, region?: string): Promise<ListingRow[]> {
+async function loadListings(where: { productIds: string[]; /** Filled with products whose every price turned out not to be real. */ unreal?: Set<string> }, market: Market, region?: string): Promise<ListingRow[]> {
   if (!where.productIds.length) return [];
-  const rows = await db.select({ l: t.listings, r: t.retailers, q: t.cartQuotes, productId: t.productVariants.productId,
+  const rows = await db.select({ l: t.listings, r: t.retailers, q: t.cartQuotes, productId: t.productVariants.productId, named: t.products.title, filed: t.products.categoryId,
     flags: sql<number>`(select count(*)::int from ${t.retailerFlags} f where f.retailer_id = ${t.retailers.id} and f.product_id <> ${t.productVariants.productId} and f.seen_at > now() - interval '90 days')`,
     reports: sql<number>`(select count(distinct d.reporter)::int from ${t.dealReports} d where d.retailer_id = ${t.retailers.id} and d.kind = 'suspicious_seller' and d.created_at > now() - interval '90 days')`,
     // Decided by a person after a report, so it survives the next refresh.
     wrong: sql<boolean>`exists (select 1 from ${t.dealReports} d where d.listing_id = ${t.listings.id} and d.kind = 'wrong_version' and d.status = 'confirmed')`,
     barred: sql<boolean>`exists (select 1 from ${t.dealReports} d where d.retailer_id = ${t.retailers.id} and d.kind = 'suspicious_seller' and d.status = 'confirmed')` })
-    .from(t.listings).innerJoin(t.productVariants, eq(t.productVariants.id, t.listings.variantId)).innerJoin(t.retailers, eq(t.retailers.id, t.listings.retailerId))
+    .from(t.listings).innerJoin(t.productVariants, eq(t.productVariants.id, t.listings.variantId)).innerJoin(t.products, eq(t.products.id, t.productVariants.productId)).innerJoin(t.retailers, eq(t.retailers.id, t.listings.retailerId))
     .leftJoin(t.cartQuotes, and(eq(t.cartQuotes.listingId, t.listings.id), eq(t.cartQuotes.region, region ?? DEFAULT_REGION[market])))
     .where(and(inArray(t.productVariants.productId, where.productIds), eq(t.listings.market, market)));
   // eBay is one address for many sellers, so what one of them did says nothing about the rest.
-  return rows.map((x) => (x.l.source === "ebay" ? { ...x, flags: 0, reports: 0 } : x)).map((x) => ({
+  // Checked again here because a product's kind is often learned after its first prices were stored.
+  const real = rows.filter((x) => x.l.price == null || x.l.price >= Math.max(floorPrice(x.filed), makerFloor(x.named, x.filed)));
+  if (where.unreal) { const kept = new Set(real.map((x) => x.productId)); for (const x of rows) if (!kept.has(x.productId)) where.unreal.add(x.productId); }
+  return real.map((x) => (x.l.source === "ebay" ? { ...x, flags: 0, reports: 0 } : x)).map((x) => ({
     ...x.l, ...(x.wrong ? { matchType: "similar" as const } : {}), retailer: { id: x.r.id, name: x.r.name, domain: x.r.domain }, productId: x.productId, distrusted: x.flags >= 2 || x.barred, quote: x.q,
     seller: viewSeller(x.r, { source: x.l.source, market, shipsFrom: x.l.shipsFrom, sellerRating: x.l.sellerRating, lowballed: x.flags, reports: x.reports }),
   }));
@@ -276,11 +281,14 @@ export async function getProduct(id: string, market: Market, opts: { variantId?:
 /* ───────────── Cards ───────────── */
 export async function getCards(productIds: string[], market: Market, opts: { query?: string; prefer?: string; includeUsed?: boolean; condition?: Condition; variantIds?: string[]; region?: string } = {}): Promise<ProductCard[]> {
   if (!productIds.length) return [];
-  const [ps, vs, ls] = await Promise.all([
+  const unreal = new Set<string>();
+  const [found, vs, ls] = await Promise.all([
     db.select().from(t.products).where(inArray(t.products.id, productIds)),
     db.select().from(t.productVariants).where(inArray(t.productVariants.productId, productIds)),
-    loadListings({ productIds }, market, opts.region),
+    loadListings({ productIds, unreal }, market, opts.region),
   ]);
+  // Nothing is left to show for these. Someone who saved one still gets its card, without a price.
+  const ps = opts.variantIds ? found : found.filter((p) => !unreal.has(p.id));
   const byVariant = Map.groupBy(ls, (l) => l.variantId);
   const byProduct = Map.groupBy(vs, (v) => v.productId);
   const want = new Set(tokens(`${opts.query ?? ""} ${opts.prefer ?? ""}`));
@@ -339,7 +347,10 @@ export async function search(input: { q: string; market: Market; sort?: SortKey;
   const condition = filters.condition ?? parsed.condition;
   const sort = input.sort ?? parsed.sort ?? "relevant";
   // A model number already says exactly what someone wants, and stores do misfile things, so those searches stay open.
-  const topic = input.topic ?? (mode === "text" && !modelTokens(parsed.terms).length ? findTopic(parsed.head ?? parsed.terms) : null);
+  const guess = input.topic || mode !== "text" || modelTokens(parsed.terms).length ? null : findTopic(parsed.head ?? parsed.terms), maker = namedBrand(parsed.terms);
+  // "Sur-Ron battery" isn't filed with AA batteries, and "Sur-Ron Light Bee X" names a product rather than a shelf.
+  const elsewhere = guess && ((maker || parsed.fits) && parsed.category && guess.dept !== parsed.category || maker && without(parsed.terms, guess).split(" ").filter((w) => !fold(maker).replace(/ /g, "").includes(w) && !COLOUR_WORD.test(w)).length >= 2);
+  const topic = input.topic ?? (elsewhere ? null : guess);
   const attributes = input.attributes ?? parsed.attributes, prefer = attributes?.filter((a) => a.name !== "Target gender").flatMap((a) => a.values).join(" ");
   const size = attributes?.find((a) => a.name === "Size")?.values;
 
@@ -390,10 +401,12 @@ export async function search(input: { q: string; market: Market; sort?: SortKey;
   const unrelated = typed && all.length > 0 && all.every((c) => relateToQuery(said, `${c.title} ${c.brand ?? ""} ${c.variantLabel}`).coverage === 0);
   const named = !input.topic && !!said && (modelTokens(said).length > 0 || /\b\d+\b/.test(said) || !!namedBrand(said));
   if (typed && named) {
-    const hits = all.filter((c) => relateToQuery(said, `${c.title} ${c.brand ?? ""} ${c.variantLabel}`).coverage > 0);
+    const hits = all.filter((c) => relateToQuery(said, `${c.title} ${c.brand ?? ""} ${c.variantLabel}`).coverage > (maker && tokens(said).length >= 3 ? 0.45 : 0)); // "X battery" alone doesn't make a phone battery a Sur-Ron one
     // Few parts name the machine they go in. Then the kind of part is still worth showing, and the page says fit isn't confirmed.
     if (hits.length || !parsed.fits) all = hits;
   }
+  const guarded = mode === "text" && !input.topic ? guardedMaker(parsed.terms) : null;
+  if (guarded) all = all.filter((c) => fold(`${c.title} ${c.brand ?? ""}`).includes(fold(guarded)));
   if (mode === "text" && !input.topic) {
     const by = Map.groupBy(all, (c) => measured(parsed.terms, `${c.title} ${c.variantLabel}`));
     all = [...(by.get("match") ?? []), ...(by.get("unstated") ?? [])];
@@ -419,10 +432,17 @@ export async function search(input: { q: string; market: Market; sort?: SortKey;
     (!filters.rating || (c.rating && c.rating.value >= filters.rating)) && (!filters.category || c.category === filters.category));
   // "Similar, not the exact item" only means something when an exact item was named.
   if (!named) cards = cards.map((c) => (c.relation === "similar" ? { ...c, relation: "exact" as const } : c));
+  // Copies of a popular product sit far under the real ones. Price proves nothing, so we say what we see and don't lead with it.
+  const twins = cards.filter((c) => c.relation === "exact" && c.price != null && (c.condition === "new" || c.condition === "unknown"));
+  if (mode === "text" && !input.topic && maker && (tokens(said).length >= 3 || modelTokens(said).length) && twins.length >= 4) {
+    const mid = median(twins.map((c) => c.price!));
+    cards = cards.map((c) => (twins.includes(c) && c.price! < mid * 0.5 ? { ...c, farBelow: true } : c));
+  }
   cards = sortCards(cards, sort);
   return { parsed: { ...parsed, minPrice: min, maxPrice: max, condition: condition === "unknown" ? undefined : condition }, mode, cards, accessories, facets, asked, notice, sort, topic };
 }
 
+const COLOUR_WORD = /^(black|white|red|blue|navy|green|grey|gray|pink|purple|brown|beige|yellow|orange|silver|gold)$/;
 /** What someone typed, minus the kind of product and the options we already filtered by. */
 function without(terms: string, topic: Topic, options = ""): string {
   const drop = new Set(`${phrase(topic.label)} ${phrase(topic.query)} ${phrase(options)}`.split(" "));
@@ -443,10 +463,12 @@ export function sortCards(cards: ProductCard[], sort: SortKey): ProductCard[] {
   const total = (c: ProductCard) => (c.price == null ? Infinity : c.price + (c.shipping ?? 0));
   const bayes = (c: ProductCard) => (c.rating ? (c.rating.value * c.rating.count + 3.9 * 25) / (c.rating.count + 25) : -1);
   const disc = (c: ProductCard) => (c.claim?.verdict === "supported" ? c.claim.realPercent ?? 0 : c.score.status === "scored" && c.marketMedian && c.price ? Math.max(0, ((c.marketMedian - c.price) / c.marketMedian) * 100) : -1);
+  // Nobody should be led first to an order from abroad, with duty on top, or to a price that needs explaining.
+  const behind = (c: ProductCard) => Number(!!c.farBelow) * 2 + Number(c.best?.seller.origin === "international");
   const by: Record<SortKey, (a: ProductCard, b: ProductCard) => number> = {
-    relevant: (a, b) => rel(a) - rel(b) || Number(b.price != null) - Number(a.price != null),
-    total: (a, b) => rel(a) - rel(b) || total(a) - total(b), rated: (a, b) => bayes(b) - bayes(a),
-    value: (a, b) => (b.value ?? -1) - (a.value ?? -1), discount: (a, b) => disc(b) - disc(a), stores: (a, b) => b.stores - a.stores || (b.rating?.count ?? 0) - (a.rating?.count ?? 0),
+    relevant: (a, b) => rel(a) - rel(b) || Number(b.price != null) - Number(a.price != null) || behind(a) - behind(b),
+    total: (a, b) => rel(a) - rel(b) || behind(a) - behind(b) || total(a) - total(b), rated: (a, b) => bayes(b) - bayes(a),
+    value: (a, b) => behind(a) - behind(b) || (b.value ?? -1) - (a.value ?? -1), discount: (a, b) => disc(b) - disc(a), stores: (a, b) => b.stores - a.stores || (b.rating?.count ?? 0) - (a.rating?.count ?? 0),
   };
   return [...cards].sort(by[sort]);
 }

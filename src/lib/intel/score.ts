@@ -20,6 +20,8 @@ export type ScoreInput = {
   otherOffers: number[];
   /** A regular price several stores state and at least one still charges. */
   regular: RegularPrice | null;
+  /** A price someone read off a shelf or a page. The stores it is compared with have been checked, so one just above it backs it up. */
+  quoted?: boolean;
   history: HistoryStats | null;
   claim: ClaimCheck | null;
   /** Seller trust, 0 to 100. Null when we haven't checked. */
@@ -96,7 +98,7 @@ export function ghostScore(i: ScoreInput): GhostScore {
   else if (i.trust < RULES.weakSeller) cap(RULES.capWeakSeller, "Enough about the seller to recommend it");
 
   const alone = i.otherOffers.filter((o) => near(o, i.price, 0.1)).length < 2;
-  const tooLow = alone && i.otherOffers.length >= RULES.tooLowStores && i.price < median(i.otherOffers) * RULES.tooLow && !(hasHistory && i.itemPrice >= h!.low);
+  const tooLow = alone && i.otherOffers.length >= RULES.tooLowStores && i.price < median(i.otherOffers) * RULES.tooLow && !(hasHistory && i.itemPrice >= h!.low) && !(i.quoted && i.price >= Math.min(...i.otherOffers) * 0.8);
   const inflated = i.claim?.verdict === "inflated" && score < RULES.good;
   if (tooLow) cap(RULES.capSuspicious);
 

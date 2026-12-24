@@ -30,7 +30,7 @@ test("a search in plain words says what it understood", async ({ page }) => {
   await expect(page.getByText("Showing white, size 10").first()).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText(/Stores write sizes in their own way/)).toBeVisible();
   await page.goto(`/search?${new URLSearchParams({ q: "gaming mouse compatible with my Sur-Ron" })}`);
-  await expect(page.getByText(/can't confirm that any of these fit your Sur-Ron/)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(/can't confirm that any of these fit your Sur-Ron/).filter({ visible: true })).toBeVisible({ timeout: 20_000 });
 });
 
 test("a product says what to check and what the store left out", async ({ page }) => {

@@ -40,6 +40,7 @@ export default function Page() {
         <li><strong>{RISK_LABEL.elevated}</strong>: there are warning signs. We say which.</li>
         <li><strong>{RISK_LABEL.counterfeit}</strong>: several products far below every other store, and nothing to show who the seller is. A low price alone never leads to this, and it isn&apos;t proof.</li>
       </ul>
+      <p>Some listings we leave out altogether. A few makers of watches, handbags and perfume never sell below a certain amount, new or used, so a listing under their name at a tiny fraction of it isn&apos;t shown. The same goes for prices that can&apos;t be real, such as $1.90 for a laptop. That isn&apos;t a finding about the shop, because the listing may only be mislabelled.</p>
       <h2 id="coupons">Checking a coupon</h2>
       <p>We ask each store what offers it has, read the coupon feeds of any affiliate network we&apos;re connected to, and take codes shoppers share. We never guess codes. Where a store&apos;s cart lets us, we add the product, try the code, read what comes off and close the cart. We never sign in, go to checkout or buy anything.</p>
       <ul>

@@ -41,6 +41,8 @@ export function ProductCard({ card: c, i = 0, paying, eager, note }: { card: Car
             {c.rating && <span className="inline-flex items-center gap-1 text-sm text-muted"><Star size={13} className="fill-current" aria-hidden="true" /><span className="sr-only">Rated </span>{c.rating.value.toFixed(1)}<span className="sr-only"> of 5</span> ({c.rating.count.toLocaleString("en-CA")})</span>}
           </div>
           {c.relation === "similar" && <p className="mt-1.5 text-sm text-warn">Similar, not the exact item</p>}
+          {c.price != null && c.best?.seller.origin === "international" && <p className="mt-1.5 text-sm text-warn">Ships from abroad, duty may be extra</p>}
+          {c.farBelow && <p className="mt-1.5 text-sm text-warn">Far cheaper than the others. Check it&apos;s genuine and the same size</p>}
           {c.split && <p className="mt-1.5 text-sm text-warn">Stores disagree widely, check the seller</p>}
           {c.score.status === "scored" && c.score.tooLow && !note && <p className="mt-1.5 text-sm text-warn">Unusually low, check the seller</p>}
           {c.claim?.verdict === "inflated" && <p className="mt-1.5 text-sm text-warn">Store&apos;s {c.claim.claimedPercent}% off claim looks inflated</p>}

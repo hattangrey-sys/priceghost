@@ -1,5 +1,6 @@
 import "server-only";
 import { floorPrice } from "./floor";
+import { makerFloor } from "../trust/makers";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, schema as t } from "@/db";
 import { policy } from "../sources/registry";
@@ -32,7 +33,7 @@ export async function ingest(source: string, market: Market, list: SourceProduct
   if (!list.length) return [];
   const filed = new Map((await db.select({ id: t.productSources.externalId, categoryId: t.products.categoryId }).from(t.productSources).innerJoin(t.products, eq(t.products.id, t.productSources.productId))
     .where(and(eq(t.productSources.source, source), inArray(t.productSources.externalId, list.map((p) => p.externalId))))).map((r) => [r.id, r.categoryId]));
-  const least = (p: SourceProduct) => Math.max(floorPrice(filed.get(p.externalId)), floorPrice(shelf?.categoryId));
+  const least = (p: SourceProduct) => Math.max(makerFloor(p.title, filed.get(p.externalId)), floorPrice(filed.get(p.externalId)), floorPrice(shelf?.categoryId));
   const usable = list
     .map((p) => ({ ...p, offers: p.offers.filter((o) => o.currency === currency && !placeholder(o.price) && o.price >= least(p)) }))
     .filter((p) => p.offers.length > 0);

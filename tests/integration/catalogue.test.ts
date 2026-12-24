@@ -90,3 +90,26 @@ describe("a list of several things", () => {
     expect(["Maple & Main", "Northbound Audio"]).not.toContain(r.best?.stores[0].storeName); expect(r.best?.stores[0].confirmed).toBe(true);
   });
 });
+
+describe("what a list leads with", () => {
+  it("puts orders from abroad and prices that need explaining after the rest", async () => {
+    const { sortCards } = await import("@/lib/catalog/service");
+    const card = (id: string, price: number, origin: string, farBelow = false) => ({ id, price, relation: "exact", shipping: null, farBelow, best: { seller: { origin } } }) as unknown as Parameters<typeof sortCards>[0][number];
+    const list = [card("copy", 1500, "domestic", true), card("abroad", 9000, "international"), card("here", 12000, "domestic"), card("unsure", 11000, "unknown")];
+    expect(sortCards(list, "total").map((c) => c.id)).toEqual(["unsure", "here", "abroad", "copy"]);
+    expect(sortCards(list, "relevant").map((c) => c.id)).toEqual(["here", "unsure", "abroad", "copy"]);
+  });
+});
+
+describe("prices that were stored before we knew better", () => {
+  it("stops showing one once the product's kind is known", async () => {
+    const [p] = await db.insert(t.products).values({ title: "Strix gaming laptop", categoryId: "el-6-11-2" }).returning();
+    const [v] = await db.insert(t.productVariants).values({ productId: p.id, key: "default", label: "Standard", options: [] }).returning();
+    const [r] = await db.insert(t.retailers).values({ name: "Placeholder shop", domain: "placeholder-shop.example" }).returning();
+    await db.insert(t.listings).values({ source: "shopify", externalId: "placeholder-1", market: "CA", variantId: v.id, retailerId: r.id, title: p.title, url: "https://placeholder-shop.example/x", price: 190, currency: "CAD", matchType: "exact", matchConfidence: 1, verifiedAt: new Date() });
+    const { getProduct } = await import("@/lib/catalog/service");
+    const view = await getProduct(p.id, "CA", { refresh: false });
+    expect(view!.variant.offers).toHaveLength(0);
+    expect(view!.variant.best).toBeNull();
+  });
+});

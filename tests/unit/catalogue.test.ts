@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEPARTMENTS, TOPICS, departmentOf, departmentOfCategory, topicKey } from "@/lib/catalog/departments";
 import { floorPrice } from "@/lib/catalog/floor";
+import { guardedMaker, makerFloor } from "@/lib/trust/makers";
 import { factsFor, unitPrice } from "@/lib/catalog/facts";
 import { conflict, measured } from "@/lib/catalog/match";
 import { parseQuery } from "@/lib/catalog/query";
@@ -79,4 +80,17 @@ describe("a measurement someone asked for", () => {
 describe("prices that can't be real", () => {
   it.each([["el-6-11-2", 190], ["el-6-6", 999], ["el-17-4-2", 1000], ["sg-4-4-3-5-3", 5000]])("%s at %i cents", (id, cents) => expect(cents).toBeLessThan(floorPrice(id)));
   it("leaves cheap kinds of product alone", () => { expect(floorPrice("hb-3-2-9")).toBe(100); expect(floorPrice(null)).toBe(100); expect(floorPrice("el-6-60")).toBe(100); });
+});
+
+describe("listings under a maker's name at a price that maker never sells for", () => {
+  it.each([
+    ["Rolex Submariner Date 126610LN Black Ceramic Oystersteel", 32100], ["Omega Seamaster Diver, Automatic, Black Dial (42mm)", 15200], ["BLEU DE CHANEL COLOGNE 100ml", 1500],
+    ["Bleu de CHANEL Parfum for Men 100ml / 3.4 fl oz", 6100], ["Louis Vuitton Neverfull MM Tote", 8900], ["Creed Aventus Eau de Parfum 3.3 oz", 4900],
+    ["LOUIS VUITTON NEVERFULL MM TOTE BAG", 42200], ["Rolex Datejust with box and papers", 32000], ["CRT Santos 35mm", 21900], ["BALLON BLEU 33MM PINK GOLD STEEL", 28200], ["PANTHERE 22MM GOLD CASE WHITE DIAL", 26200], ["SANTOS LADY 35.1MM GOLD", 23400], ["Moncler Maya Jacket (Black)", 27000], ["MNCLR Jacket / S", 21499], ["Apple AirPods Pro 2nd generation", 2999], ["Van Cleef Alhambra necklace", 4900], ["Omega Seamaster Diver 300M, Steel Bracelet, 42mm Watch", 90000],
+  ])("%s", (title, cents) => expect(makerFloor(title)).toBeGreaterThan(cents));
+  it.each([
+    ["Rolex Submariner 16610 40mm 2009", 1685000], ["20mm Rubber Strap for Rolex Submariner", 4900], ["Watch winder for Rolex", 9900], ["Vintage Omega automatic watch 1968", 45000], ["Silicone case for AirPods Pro", 1500], ["AirPods Pro replacement ear tips", 1200], ["Moncler kids down jacket", 19000], ["Moncler wool beanie", 15000], ["Coppertone tank top", 1500], ["Puma Santos soccer jersey", 6000], ["Panther statue 40 mm", 2500], ["Louis Vuitton Pochette clutch, pre-owned", 26000], ["Rolex leather strap 20mm", 9000], ["Chanel Bleu De Chanel Eau De Parfum 3.4oz / 100ml", 12100], ["Chanel Bleu de Chanel Eau de Parfum 2ml sample", 900],
+    ["Chanel Bleu de Chanel Deodorant 75ml", 5900], ["Omega 3 fish oil capsules", 1500], ["Omega Juicer 8006", 25000], ["Gucci Guilty Eau de Toilette 90ml", 7900], ["Dior Sauvage 100ml Eau de Toilette", 9900], ["Seiko 5 Automatic 42mm", 27000],
+  ])("leaves %s", (title, cents) => expect(makerFloor(title)).toBeLessThanOrEqual(cents));
+  it("knows when a search names one of them", () => { expect(guardedMaker("Cartier watch")).toBe("cartier"); expect(guardedMaker("gold watch")).toBeNull(); });
 });
