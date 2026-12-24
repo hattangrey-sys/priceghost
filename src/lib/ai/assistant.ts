@@ -2,6 +2,8 @@ import "server-only";
 import { formatMoney } from "../money";
 import { checkPrice } from "../catalog/check";
 import { getProduct, search, sortCards, type ProductCard, type ProductView } from "../catalog/service";
+import { modelTokens } from "../catalog/match";
+import { parseQuery } from "../catalog/query";
 import { MARKETS, type Market } from "../sources/types";
 import { AI_MODEL, FALLBACK, ai, aiConfigured, aiProblem } from "./client";
 import { ungroundedAmounts } from "./grounding";
@@ -74,8 +76,9 @@ async function* basic(message: string, market: Market, includeUsed: boolean): As
   yield { type: "status", text: "Searching stores" };
   const versus = message.replace(/^\s*(compare|which is better[:,]?)\s+/i, "").split(/^\s*compare\b/i.test(message) ? /\s+(?:vs\.?|versus|or|and|with|to)\s+|\s*,\s*/i : /\s+(?:vs\.?|versus|or)\s+|\s*,\s*/i).map((s) => s.replace(/[?.!]+$/, "").replace(/^(and|the)\s+/i, "").trim()).filter((s) => s.length > 2);
   const isCompare = /\b(compare|vs\.?|versus|which is better)\b/i.test(message) && versus.length >= 2 && versus.length <= 4;
-  const clean = message.replace(/[?.!]+$/, "").replace(/^\s*(what'?s|what is|is|should i buy|find|get|show)\s+(me\s+)?/i, "").replace(/\b(worth (buying|it)|right now|now or wait|or wait|a good deal|now)\b/gi, "").replace(/^(the|this|that|these)\s+/i, "").trim();
-  const wantsBest = /\b(best|good|recommend|value)\b/i.test(message);
+  // The search itself understands "is it worth it at $299", so only the asking words go.
+  const clean = message.replace(/[?.!]+$/, "").replace(/^\s*(what'?s|what is|find|get|show)\s+(me\s+)?/i, "").trim();
+  const wantsBest = /\b(best|good|recommend|value)\b/i.test(message) && !parseQuery(clean).asking && !modelTokens(clean).length; // a named model isn't a request for ideas
   // "Best" shouldn't mean something nobody has reviewed and we can't score.
   const evidence = (c: ProductCard) => c.score.status === "scored" || (c.rating?.count ?? 0) >= 20;
   try {
@@ -94,6 +97,7 @@ async function* basic(message: string, market: Market, includeUsed: boolean): As
       const c = top[0];
       text = `${c.relation === "exact" ? (wantsBest && evidence(c) ? "Going by price and ratings alone, I'd start with" : "The closest match is") : "I didn't find that exact product. The nearest is"} ${c.title} at ${formatMoney(c.price!, c.currency)}${c.retailer ? ` from ${c.retailer.replace(/\.$/, "")}` : ""}. ${c.verdict}`;
     }
+    if (top.length && results[0].parsed.fits) text += ` I can't confirm it fits your ${results[0].parsed.fits}, so check the exact model, year, voltage and connector with the store first.`;
     yield { type: "text", text };
     yield { type: "done", mode: "basic", text, products: top };
   } catch { yield { type: "error", text: "I couldn't search just now. Try again." }; }

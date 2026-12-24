@@ -105,6 +105,21 @@ describe("deals", () => {
     await age(); expect(await recheckDeals()).toMatchObject({ ended: 1 });
     expect((await db.select().from(t.deals))[0].status).toBe("ended");
   });
+  it("doesn't call an unconfirmed price over because its store still won't answer", async () => {
+    await control({ shops: { "northboundaudio.example": "refuse" } }); await findDeals("CA", ["soundbar"]);
+    for (let i = 0; i < 3; i++) { await db.update(t.deals).set({ verifiedAt: null }); await recheckDeals(); }
+    expect((await db.select().from(t.deals))[0]).toMatchObject({ status: "unconfirmed", failures: 0 });
+  });
+  it("still looks at the others when the source can't answer about some", async () => {
+    await findDeals("CA", ["soundbar"]);
+    const [good] = await db.select().from(t.deals), stuck = await open("Halden QC-900"), shops = await db.select().from(t.retailers).limit(6), old = new Date(Date.now() - 9 * 3600e3);
+    const copy = Object.fromEntries(Object.entries(good).filter(([k]) => k !== "id")) as Omit<typeof good, "id">;
+    await db.insert(t.deals).values(shops.map((s) => ({ ...copy, variantId: stuck.variant.id, retailerId: s.id, verifiedAt: old })));
+    await db.update(t.deals).set({ verifiedAt: new Date(Date.now() - 3600e3) }).where(eq(t.deals.id, good.id)); await db.update(t.listings).set({ verifiedAt: old }); await db.delete(t.cartQuotes);
+    const [src] = await db.select().from(t.productSources).where(eq(t.productSources.productId, stuck.id));
+    await control({ broken: [src.externalId.replace(/^.*\//, "")] });
+    expect(shops).toHaveLength(6); expect(await recheckDeals()).toEqual({ checked: 1, stillGood: 1, ended: 0 });
+  });
 });
 
 describe("coupons", () => {
@@ -233,5 +248,14 @@ describe("reports and upkeep", () => {
   it("quotes delivery and tax for the province asked", async () => {
     const r = await check("Halden QC-900", regionOf("CA", "AB"));
     expect(r.plans[0].tax).toBe(Math.round(r.plans[0].total * 0.05)); expect(REGIONS.CA).toHaveLength(13);
+  });
+});
+
+describe("used offers", () => {
+  it("never suggests used skincare, food, car seats or helmets", async () => {
+    const { fineUsed } = await import("@/lib/deals/service");
+    const c = (title: string, category: string | null = null, categoryId: string | null = null) => fineUsed({ title, category, categoryId });
+    expect([c("Daily Sunscreen SPF50"), c("Rainforest Serum", "beauty"), c("Clek Liing", "baby", "bt-6-1"), c("Olive oil", "grocery"), c("Ski helmet", "winter")]).toEqual([false, false, false, false, false]);
+    expect([c("Milwaukee M18 drill", "tools"), c("Smart exercise bike", "sports"), c("iPhone 16", "electronics")]).toEqual([true, true, true]);
   });
 });

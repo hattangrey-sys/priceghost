@@ -93,6 +93,8 @@ function detail(u: Ucp, selected?: { name: string; label: string }[]) {
 }
 const words = (s: string) => s.toLowerCase().replace(/([a-z])-(\d)/g, "$1$2").split(/[^a-z0-9]+/).filter((w) => w.length > 1);
 
+/** Products the catalogue can't answer about for now. */
+const broken = new Set<string>();
 http.createServer(async (req, res) => {
   const url = new URL(req.url!, base);
   const rdap = url.pathname.match(/^\/rdap\/(.+)$/), store = url.pathname.match(/^\/store\/([^/]+)\/mcp$/);
@@ -105,7 +107,7 @@ http.createServer(async (req, res) => {
   let raw = ""; for await (const c of req) raw += c;
   const body = raw ? JSON.parse(raw) : {};
   if (url.pathname === "/__control") { // tests change prices and simulate outages here
-    if (body.reset) { overrides.clear(); mode = "ok"; codeFate.clear(); sold.clear(); cartPrice.clear(); shopMode.clear(); answers.clear(); log = []; carts = new Set(); }
+    if (body.reset) { overrides.clear(); mode = "ok"; codeFate.clear(); sold.clear(); cartPrice.clear(); shopMode.clear(); broken.clear(); answers.clear(); log = []; carts = new Set(); }
     for (const [k, v] of Object.entries(body.prices ?? {})) overrides.set(k, v as number);
     if (body.mode) mode = body.mode;
     for (const [k, v] of Object.entries(body.codes ?? {})) codeFate.set(k, v as "ok");
@@ -113,10 +115,12 @@ http.createServer(async (req, res) => {
     for (const [k, v] of Object.entries(body.shops ?? {})) shopMode.set(k, v as "down");
     for (const [k, v] of Object.entries(body.answers ?? {})) answers.set(k, v as string);
     for (const k of body.sold ?? []) sold.add(k);
+    for (const k of body.broken ?? []) broken.add(k);
     return send(200, { ok: true });
   }
   if (mode === "down") return send(503, {});
   if (mode === "limited") return send(429, {});
+  if ([...broken].some((id) => raw.includes(`gid://fixture/p/${id}"`))) return send(503, {});
   const { name, arguments: a } = body.params ?? {};
   if (!a?.meta?.["ucp-agent"]?.profile) return send(200, { jsonrpc: "2.0", id: body.id, error: { code: -32602, message: "profile required" } });
   if (store) {

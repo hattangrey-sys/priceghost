@@ -113,3 +113,16 @@ describe("prices that were stored before we knew better", () => {
     expect(view!.variant.best).toBeNull();
   });
 });
+
+describe("the assistant without an AI key", () => {
+  const ask = async (message: string) => {
+    const { assistant } = await import("@/lib/ai/assistant"); let text = "";
+    for await (const c of assistant({ message, history: [], market: "CA", userId: "u1", includeUsed: false, signal: new AbortController().signal })) if (c.type === "text") text += c.text;
+    return text;
+  };
+  it("judges the price someone names", async () => {
+    const text = await ask("Is the Halden QC-900 at $900 a good price?");
+    expect(text).toMatch(/^\$900\.00 for .*QC-900/); expect(text).toMatch(/Overpriced/); expect(text).toMatch(/has it for \$\d/); expect(text).not.toMatch(/didn't find/);
+  });
+  it("says fit isn't confirmed", async () => { expect(await ask("Find a gaming mouse compatible with my Sur-Ron")).toMatch(/can't confirm it fits your Sur-Ron/); });
+});

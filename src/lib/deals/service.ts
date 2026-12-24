@@ -1,7 +1,7 @@
 import "server-only";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { db, schema as t } from "@/db";
-import { DEPARTMENTS, departmentBySlug, TOPICS, topicKey, type Topic } from "../catalog/departments";
+import { DEPARTMENTS, departmentBySlug, TOPICS, topicKey, within, type Topic } from "../catalog/departments";
 import { mapLimit } from "../catalog/ingest";
 import { getCards, refreshProducts, search, type Offer, type ProductCard } from "../catalog/service";
 import { gatherOffers, loadCoupons, type CouponView } from "../coupons/service";
@@ -158,13 +158,17 @@ function warningsIn(cards: ProductCard[]): DealsResult["warnings"] {
   }
   return out.sort((a, b) => b.size - a.size).slice(0, 4);
 }
+/** Things nobody should be nudged to buy used: skincare, food, medicine, underwear, nappies, bottles, and car seats, whose history can't be seen. */
+const NEVER_USED = ["hb", "fb", "aa-1-6", "aa-1-18", "bt-1", "bt-3", "bt-6-1", "bt-9", "bt-10", "bt-11"], NEVER_USED_WORDS = /\b(car seat|si[eè]ge d'auto|cream|cr[eè]me|serum|sunscreen|cleanser|lotion|shampoo|makeup|lipstick|mascara|vitamins?|supplements?|protein|underwear|boxers?|bras?|socks?|helmet|casque)\b/i;
+export const fineUsed = (c: Pick<ProductCard, "title" | "category" | "categoryId">) => !["beauty", "grocery"].includes(c.category ?? "") && !(c.categoryId && NEVER_USED.some((x) => within(c.categoryId!, x))) && !NEVER_USED_WORDS.test(c.title);
 function usedIn(cards: ProductCard[]): DealsResult["used"] {
   const out: DealsResult["used"] = [];
   for (const card of cards) {
-    if (!card.best?.price || card.split || (card.best.condition !== "new" && card.best.condition !== "unknown")) continue;
+    // One store's price isn't yet the price of a new one.
+    if (!fineUsed(card) || card.stores < 2 || !card.best?.price || card.split || (card.best.condition !== "new" && card.best.condition !== "unknown")) continue;
     const o = card.offers.filter((x) => (x.condition === "refurbished" || x.condition === "used") && x.matchType === "exact" && x.freshness === "current" && x.price != null && x.availability !== "out_of_stock" && !x.suspicious && x.seller.origin === "domestic" && x.seller.risk !== "elevated" && x.seller.risk !== "counterfeit").sort((a, b) => a.total! - b.total!)[0];
     const percent = o ? Math.round((1 - o.total! / card.best.total!) * 100) : 0;
-    if (o && percent >= 15) out.push({ card, offer: o, percent });
+    if (o && percent >= 15 && percent <= 70) out.push({ card, offer: o, percent });
   }
   return out.sort((a, b) => b.percent - a.percent).slice(0, 8);
 }
@@ -192,25 +196,32 @@ async function remember(market: Market, list: { d: Deal; ok: boolean }[]) {
 }
 
 /** Looks again at deals we've shown, so one that has ended stops counting. */
-export async function recheckDeals(limit = 40): Promise<{ checked: number; stillGood: number; ended: number }> {
+export async function recheckDeals(limit = 40, ms = 60_000): Promise<{ checked: number; stillGood: number; ended: number }> {
   const due = await db.select().from(t.deals).where(and(inArray(t.deals.status, ["live", "unconfirmed"]), or(sql`${t.deals.verifiedAt} is null`, lt(t.deals.verifiedAt, sql`now() - interval '30 minutes'`)))).orderBy(sql`${t.deals.verifiedAt} asc nulls first`).limit(limit);
-  let stillGood = 0, ended = 0;
-  for (const [market, group] of Map.groupBy(due, (d) => d.market as Market)) {
+  const until = Date.now() + ms;
+  let checked = 0, stillGood = 0, ended = 0;
+  // In small groups, so one refused request holds up a few deals and not all of them.
+  const groups = [...Map.groupBy(due, (d) => d.market as Market)].flatMap(([m, all]) => Array.from({ length: Math.ceil(all.length / 6) }, (_, i) => [m, all.slice(i * 6, i * 6 + 6)] as const));
+  for (const [market, group] of groups) {
+    if (Date.now() > until) break;
     const vs = await db.select().from(t.productVariants).where(inArray(t.productVariants.id, group.map((g) => g.variantId)));
     const products = [...new Set(vs.map((v) => v.productId))], region = regionOf(market, null);
     if (await refreshProducts(products, market, vs.map((v) => v.id))) continue; // our own source is down, which says nothing about the deal
     const first = await getCards(products, market, { variantIds: vs.map((v) => v.id) }), offers = first.map((c) => c.best).filter((o): o is Offer => !!o);
     await Promise.all([quoteOffers(offers, market, region), checkSellers(offers.map((o) => o.retailer.id))]);
     const cards = await getCards(products, market, { variantIds: vs.map((v) => v.id) });
+    checked += group.length;
     for (const d of group) {
       const c = cards.find((x) => x.variantId === d.variantId), v = c && c.best?.retailer.id === d.retailerId ? judgeCard(c, "confirmed") : null, ok = !!v?.ok;
+      // One we never could confirm, whose store still won't answer, is where it was. That isn't a deal ending.
+      if (d.status === "unconfirmed" && v && !v.ok && v.why === "unchecked") { await db.update(t.deals).set({ verifiedAt: new Date() }).where(eq(t.deals.id, d.id)); continue; }
       const failures = ok ? 0 : d.failures + 1, detail = ok ? "Still good" : !c?.best ? "No longer sold at a current price" : c.best.retailer.id !== d.retailerId ? "Another store is cheaper now" : `No longer passes: ${v && !v.ok ? v.why : "gone"}`;
       await db.update(t.deals).set({ failures, ...(ok ? { status: "live", verifiedAt: new Date() } : failures >= 2 ? { status: "ended" } : {}) }).where(eq(t.deals.id, d.id));
       await db.insert(t.dealChecks).values({ dealId: d.id, source: c?.best?.source ?? "none", method: c?.best?.cart ? "store_cart" : "catalogue", ok, detail });
       if (ok) stillGood++; else if (failures >= 2) ended++;
     }
   }
-  return { checked: due.length, stillGood, ended };
+  return { checked, stillGood, ended };
 }
 
 /** Asks the stores behind these products what offers they have, and tries any codes. Slow, so it runs after the page is sent. */
