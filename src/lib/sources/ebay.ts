@@ -10,6 +10,7 @@ export type EbayItem = {
   shippingOptions?: { shippingCost?: Amount; shippingCostType?: string; minEstimatedDeliveryDate?: string; maxEstimatedDeliveryDate?: string }[];
   seller?: { username?: string; feedbackPercentage?: string; feedbackScore?: number };
   categories?: { categoryName?: string }[];
+  itemLocation?: { country?: string };
 };
 
 // https://developer.ebay.com condition ids: 1000 new, 1500 open box, 2000-2750 refurbished tiers, 3000+ used
@@ -41,6 +42,7 @@ export function mapEbayItem(i: EbayItem, gtin?: string): SourceProduct | null {
       listPrice: listPrice && listPrice > price ? listPrice : null,
       shipping: ship ? toMinor(ship.shippingCost!.value!, currency) : null, currency,
       deliveryNote: ship?.maxEstimatedDeliveryDate ? `Estimated by ${ship.maxEstimatedDeliveryDate.slice(0, 10)}` : null,
+      shipsFrom: i.itemLocation?.country ?? null,
       sellerRating: i.seller?.feedbackPercentage ? Number(i.seller.feedbackPercentage) : null,
     }],
   };

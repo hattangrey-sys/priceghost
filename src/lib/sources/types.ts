@@ -13,7 +13,8 @@ export type SourceOffer = {
   title: string;
   url: string;
   imageUrl: string | null;
-  retailer: { name: string; domain: string };
+  /** `host` is the address the shop's own links use. `policies` are the kinds of policy page it publishes. */
+  retailer: { name: string; domain: string; host?: string; policies?: string[] };
   options: { name: string; label: string }[];
   identifiers: { type: "gtin" | "mpn"; value: string }[];
   condition: Condition;
@@ -25,6 +26,8 @@ export type SourceOffer = {
   currency: string;
   deliveryNote: string | null;
   sellerRating: number | null;
+  /** Country it ships from, when the source says so. */
+  shipsFrom?: string | null;
 };
 
 /** A product as a source describes it, with whatever offers came attached. */

@@ -19,7 +19,7 @@ const IDEAS = ["Best noise cancelling headphones under $300 for flights", "Compa
 const REAL = ["Best noise cancelling headphones under $300 for flights", "Compare two running shoes for flat feet under $200", "A quiet robot vacuum for a small apartment", "Is this espresso machine worth it, or should I wait?"];
 
 function PickCard({ c }: { c: ProductCard }) {
-  const typical = c.price && c.marketMedian && c.marketMedian > c.price * 1.02 ? formatMoney(c.marketMedian, c.currency) : null;
+  const typical = c.price && c.usual && c.usual.price > c.price * 1.02 ? formatMoney(c.usual.price, c.currency) : null;
   return <article className="panel relative my-3 flex gap-4 p-3.5 transition-colors hover:bg-hover"><ProductImage src={c.imageUrl} alt="" className="size-22 shrink-0 rounded-control" /><div className="min-w-0"><h3 className="line-clamp-2 font-sans text-[0.9375rem] font-normal tracking-normal"><Link href={`/p/${c.id}?v=${c.variantId}`} className="after:absolute after:inset-0 after:rounded-card">{c.title}</Link></h3>{c.price ? <p className="mt-3 text-xl"><Afterimage size="sm" now={formatMoney(c.price, c.currency)} before={typical} /> <span className="ml-3 font-sans text-sm text-muted">{c.retailer}</span></p> : <p className="mt-2 text-sm text-muted">No current price</p>}<div className="mt-2"><ScoreChip score={c.score} /></div></div></article>;
 }
 /** Text plus product cards where the assistant cited one. Rendered as plain text, so nothing in it can become markup. */

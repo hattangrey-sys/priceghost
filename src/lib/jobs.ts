@@ -1,13 +1,18 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db, schema as t } from "@/db";
 import { ingest } from "./catalog/ingest";
+import { CATEGORIES, dealQueries } from "./catalog/query";
 import { getCards, refreshProducts } from "./catalog/service";
+import { importNetworks } from "./coupons/service";
+import { workReports } from "./deals/reports";
+import { findDeals, hunt, recheckDeals } from "./deals/service";
 import { sendMail } from "./email";
 import { env } from "./env";
 import { track } from "./events";
 import { formatMoney } from "./money";
+import { DEFAULT_REGION, regionOf } from "./pricing";
 import { PLANS, planFromSubscription } from "./plans";
 import { sendPush } from "./push";
 import { rateLimit } from "./ratelimit";
@@ -119,6 +124,10 @@ export const importFeeds = () => record("import-feeds", async () => {
  * listing. Products someone saved keep their name so the watchlist stays readable.
  */
 export const purge = () => record("purge", async () => {
+  // What a cart said is a price too, so it goes at the same time.
+  const old = sql`now() - interval '10 minutes'`;
+  await db.delete(t.cartQuotes).where(lt(t.cartQuotes.checkedAt, old));
+  await db.delete(t.finalPrices).where(lt(t.finalPrices.createdAt, old));
   const sources = (await db.selectDistinct({ s: t.listings.source }).from(t.listings)).map((r) => r.s);
   let prices = 0, removed = 0;
   for (const s of sources) {
@@ -136,12 +145,30 @@ export const purge = () => record("purge", async () => {
   await db.update(t.products).set({ description: null, imageUrl: null, specs: [], features: [], ratingValue: null, ratingCount: null }).where(and(noListings, keep));
   await db.delete(t.searchCache).where(lt(t.searchCache.expiresAt, new Date()));
   await db.delete(t.retailerFlags).where(lt(t.retailerFlags.seenAt, sql`now() - interval '90 days'`));
+  await db.update(t.coupons).set({ status: "expired" }).where(and(inArray(t.coupons.status, ["active", "upcoming"]), lt(t.coupons.endsAt, new Date())));
+  await db.update(t.coupons).set({ status: "active" }).where(and(eq(t.coupons.status, "upcoming"), lt(t.coupons.startsAt, new Date())));
+  await db.delete(t.couponAttempts).where(lt(t.couponAttempts.createdAt, sql`now() - interval '90 days'`));
+  await db.delete(t.couponReports).where(lt(t.couponReports.createdAt, sql`now() - interval '90 days'`));
+  await db.delete(t.dealChecks).where(lt(t.dealChecks.createdAt, sql`now() - interval '90 days'`));
+  await db.delete(t.dealReports).where(lt(t.dealReports.createdAt, sql`now() - interval '180 days'`));
   await db.delete(t.rateLimits).where(lt(t.rateLimits.resetAt, new Date()));
   await db.delete(t.searchHistory).where(lt(t.searchHistory.createdAt, sql`now() - interval '180 days'`));
   await db.delete(t.events).where(lt(t.events.createdAt, sql`now() - interval '400 days'`));
   await db.delete(t.notifications).where(lt(t.notifications.createdAt, sql`now() - interval '180 days'`));
   await db.delete(t.jobRuns).where(lt(t.jobRuns.createdAt, sql`now() - interval '60 days'`));
   return { pricesExpired: prices, listingsRemoved: removed, productsRemoved: products };
+});
+
+/** Loads affiliate coupon feeds, looks again at deals and codes we've shown, works through reports, then looks for new deals. */
+export const checkDeals = () => record("check-deals", async () => {
+  const networks = await importNetworks("CA"), reports = await workReports(), rechecked = await recheckDeals();
+  const region = regionOf("CA", DEFAULT_REGION.CA), found: Record<string, number> = {};
+  let codes = 0;
+  for (const c of CATEGORIES) {
+    try { const r = await findDeals("CA", dealQueries([c]), { region }); found[c.slug] = r.deals.length; codes += await hunt([...r.deals, ...r.unconfirmed].map((d) => d.card), "CA", region, 6); }
+    catch (e) { console.error("[deals]", c.slug, e); }
+  }
+  return { networks, reports, rechecked, found, codes };
 });
 
 /**
@@ -164,4 +191,6 @@ export async function housekeeping(): Promise<void> {
   await purgeIfDue();
   try { if (process.env.RENDER && (await rateLimit("check-watches", 1, 3600)).ok) await checkWatches(); }
   catch (e) { console.error("[cron:check-watches]", e); }
+  try { if (process.env.RENDER && (await rateLimit("recheck", 1, 3600)).ok) { await workReports(5); await recheckDeals(12); } }
+  catch (e) { console.error("[recheck]", e); }
 }

@@ -25,7 +25,7 @@ const Variant = z.object({
   options: z.array(z.object({ name: z.string(), label: z.string() })).nullish(),
   media: z.array(z.object({ url: z.string(), type: z.string().nullish() })).nullish(),
   requires: z.object({ selling_plan: z.boolean().nullish(), components: z.boolean().nullish() }).nullish(),
-  seller: z.object({ name: z.string().nullish(), domain: z.string().nullish(), url: z.string().nullish() }).nullish(),
+  seller: z.object({ name: z.string().nullish(), domain: z.string().nullish(), url: z.string().nullish(), links: z.array(z.object({ type: z.string().nullish() })).nullish() }).nullish(),
 });
 const Product = z.object({
   id: z.string(),
@@ -93,6 +93,8 @@ function named(list: unknown[] | null | undefined): { name: string; value: strin
   return out.slice(0, 24);
 }
 
+const POLICY: Record<string, string> = { refund_policy: "refund", shipping_policy: "shipping", contact_information: "contact", terms_of_service: "terms", privacy_policy: "privacy" };
+
 export function mapProduct(raw: unknown): SourceProduct | null {
   const p = Product.safeParse(raw);
   if (!p.success) return null;
@@ -107,13 +109,13 @@ export function mapProduct(raw: unknown): SourceProduct | null {
     const url = httpsUrl(x.url);
     const store = x.seller?.url ?? x.seller?.domain ?? url;
     if (!url || !store || x.price.amount <= 0) continue;
-    const domain = store.replace(/^https?:\/\//, "").split("/")[0].replace(/^www\./, "").toLowerCase();
+    const host = store.replace(/^https?:\/\//, "").split("/")[0].toLowerCase(), domain = host.replace(/^www\./, "");
     offers.push({
       externalId: x.id,
       title: x.title && x.title.toLowerCase() !== "default title" && !d.title.includes(x.title) ? `${d.title}, ${x.title}` : d.title,
       url,
       imageUrl: httpsUrl(x.media?.find((m) => (m.type ?? "image") === "image")?.url),
-      retailer: { name: x.seller?.name?.trim() || domain, domain },
+      retailer: { name: x.seller?.name?.trim() || domain, domain, host, policies: [...new Set((x.seller?.links ?? []).map((l) => POLICY[l.type ?? ""]).filter(Boolean))] },
       options: (x.options ?? []).filter((o) => o.label.toLowerCase() !== "default title" && !CONDITION_OPTION.test(o.name.trim()) && !CODES.test(o.label)),
       identifiers: (x.barcodes ?? []).filter((b) => /^(upc|ean|gtin|isbn|jan)/i.test(b.type)).map((b) => ({ type: "gtin" as const, value: b.value })),
       condition: (x.options ?? []).some((o) => CONDITION_OPTION.test(o.name) && GRADE.test(o.label.trim())) ? "used" : condition(x.condition, [d.title, x.title, ...(x.options ?? []).map((o) => o.label)].join(" ")),
@@ -124,6 +126,7 @@ export function mapProduct(raw: unknown): SourceProduct | null {
       currency: x.price.currency,
       deliveryNote: null,
       sellerRating: null,
+      shipsFrom: null,
     });
   }
   const cats = d.categories ?? [];
@@ -199,9 +202,14 @@ export function shopifySource(cfg: ShopifyConfig): PriceSource {
   };
 
   const detail = async (ext: string, m: Market, selected?: { name: string; label: string }[], signal?: AbortSignal) => {
-    const raw = await call("get_product", { id: ext, context: ctx(m), filters: { available: true, ships_to: { country: m } }, ...(selected?.length ? { selected } : {}) }, signal);
-    const p = raw.length ? mapProduct(raw[0]) : null;
-    return p && { ...p, complete: true };
+    const ask = (more: object) => call("get_product", { id: ext, context: ctx(m), filters: { available: true, ships_to: { country: m }, ...more }, ...(selected?.length ? { selected } : {}) }, signal);
+    // The plain answer stops at about ten stores from anywhere. Asking again for stores that ship from here finds the
+    // local ones it left out, and is the only way this source tells us which those are.
+    const [raw, near] = await Promise.all([ask({}), ask({ ships_from: [{ country: m }] }).catch(() => [])]);
+    const all = raw.length ? mapProduct(raw[0]) : null, home = near.length ? mapProduct(near[0]) : null;
+    if (!all || !home) return all && { ...all, complete: true };
+    const local = home.offers.map((o) => ({ ...o, shipsFrom: m })), ids = new Set(local.map((o) => o.externalId));
+    return { ...all, offers: [...local, ...all.offers.filter((o) => !ids.has(o.externalId))], complete: true };
   };
   /** Swaps featured offers for every store's, for the results people will actually look at. */
   const expand = async (list: SourceProduct[], m: Market, signal?: AbortSignal) =>

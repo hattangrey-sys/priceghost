@@ -22,7 +22,7 @@ Every variable is explained in `.env.example`. Set `SUPPORT_EMAIL` and `LEGAL_NA
 `render.yaml` creates the site, the database and the secrets, and connects them. There's nothing to copy.
 
 1. Sign in at [dashboard.render.com](https://dashboard.render.com) with GitHub.
-2. Choose **New**, then **Blueprint**, and pick `priceghost`. Allow Render to see the repository if asked.
+2. Choose **New**, then **Blueprint**, and pick `priceghost`. Allow Render to see the repository if asked. Don't choose **Web Service**: it creates the site without its database or secrets.
 3. Press the button to apply it, and wait for the build. Open the address ending in `.onrender.com`.
 
 Render's free limits make this suitable for a trial only:

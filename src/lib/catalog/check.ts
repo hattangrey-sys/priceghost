@@ -12,12 +12,15 @@ export type PriceCheck = {
 /** "They want $400 for it here. Is that good?" Same engine as listings, with the shopper's price as the subject. */
 export function checkPrice(p: ProductView, price: number): PriceCheck {
   const v = p.variant;
-  const pool = v.offers.filter((o) => o.price != null && !o.suspicious && o.freshness === "current" && o.matchType === "exact" && o.availability !== "out_of_stock" && (o.condition === "new" || o.condition === "unknown"));
+  const all = v.offers.filter((o) => o.price != null && !o.suspicious && o.freshness === "current" && o.matchType === "exact" && o.availability !== "out_of_stock" && (o.condition === "new" || o.condition === "unknown"));
+  // Compare with stores here when there are any, the same as the listings do.
+  const pool = all.some((o) => o.seller.origin === "domestic") ? all.filter((o) => o.seller.origin === "domestic") : all;
   const byStore = new Map<string, number>();
   for (const o of pool) byStore.set(o.retailer.id, Math.min(byStore.get(o.retailer.id) ?? Infinity, o.price!));
-  const input: ScoreInput = { price, itemPrice: price, shippingKnown: true, otherOffers: [...byStore.values()], history: v.stats, claim: null, inStock: true, condition: "new" };
+  const input: ScoreInput = { price, itemPrice: price, shippingKnown: true, otherOffers: [...byStore.values()], regular: v.regular, history: v.stats, claim: null, trust: 100, // they're standing in the store, so the seller isn't in question
+    inStock: true, condition: "new" };
   const score = ghostScore(input);
-  const cheapest = pool.reduce<Offer | null>((a, b) => (!a || b.total! < a.total! ? b : a), null);
+  const cheapest = pool.filter((o) => o.seller.risk !== "elevated" && o.seller.risk !== "counterfeit").reduce<Offer | null>((a, b) => (!a || b.total! < a.total! ? b : a), null);
   const better = cheapest && cheapest.total! < price ? cheapest : null;
   const saving = better ? price - better.total! : 0;
   let verdict = explain(score, input, (n) => formatMoney(n, p.currency));

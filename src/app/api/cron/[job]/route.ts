@@ -1,10 +1,10 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { env } from "@/lib/env";
 import { problem } from "@/lib/http";
-import { checkWatches, importFeeds, purge } from "@/lib/jobs";
+import { checkDeals, checkWatches, importFeeds, purge } from "@/lib/jobs";
 
 export const maxDuration = 300;
-const JOBS: Record<string, () => Promise<unknown>> = { "check-watches": () => checkWatches(), "import-feeds": importFeeds, purge };
+const JOBS: Record<string, () => Promise<unknown>> = { "check-watches": () => checkWatches(), "import-feeds": importFeeds, "check-deals": checkDeals, purge };
 const sha = (s: string) => createHash("sha256").update(s).digest();
 
 export async function GET(req: Request, ctx: RouteContext<"/api/cron/[job]">) {

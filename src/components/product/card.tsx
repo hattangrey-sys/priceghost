@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { Star } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { ProductCard as Card } from "@/lib/catalog/service";
@@ -10,9 +11,9 @@ import { ScoreChip } from "./score";
 
 export const productHref = (c: { id: string; variantId?: string }, paying?: string) => `/p/${c.id}?${new URLSearchParams({ ...(c.variantId ? { v: c.variantId } : {}), ...(paying ? { paying } : {}) })}`;
 /** The echo is only drawn from prices we checked, never from a store's own "was" price. */
-const echo = (c: Card) => (c.price && c.marketMedian && c.marketMedian > c.price * 1.02 ? c.marketMedian : null);
+const echo = (c: Card) => (c.price && c.usual && c.usual.price > c.price * 1.02 ? c.usual.price : null);
 
-export function ProductCard({ card: c, i = 0, paying, eager }: { card: Card; i?: number; paying?: { raw: string; minor: number } | null; eager?: boolean }) {
+export function ProductCard({ card: c, i = 0, paying, eager, note }: { card: Card; i?: number; note?: ReactNode; paying?: { raw: string; minor: number } | null; eager?: boolean }) {
   const typical = echo(c), money = (n: number) => formatMoney(n, c.currency);
   return (
     <article className="group relative flex min-w-0 flex-col" style={{ "--i": i } as React.CSSProperties}>
@@ -30,7 +31,7 @@ export function ProductCard({ card: c, i = 0, paying, eager }: { card: Card; i?:
             <>
               <p className="pt-3 text-[1.625rem]"><Afterimage size="sm" now={money(c.price)} before={typical ? money(typical) : null} /></p>
               <p className="mt-2 truncate text-sm text-muted">{c.retailer}{c.stores > 1 && `, lowest of ${c.stores} stores`}{c.condition && c.condition !== "new" && c.condition !== "unknown" && `, ${c.condition}`}</p>
-              {typical && <p className="text-sm text-muted">Typically {money(typical)}</p>}
+              {typical && <p className="text-sm text-muted">{c.usual!.kind === "regular" ? "Regularly" : "Typically"} {money(typical)}</p>}
               {paying && <p className={cn("text-sm font-medium", c.price < paying.minor ? "text-accent" : "text-soft")}>{c.price < paying.minor ? `${money(paying.minor - c.price)} less than your price` : c.price === paying.minor ? "Same as your price" : "Your price is lower"}</p>}
             </>
           ) : c.usedFrom ? <><p className="price pt-3 text-[1.625rem]">{money(c.usedFrom)}</p><p className="mt-2 text-sm text-muted">Used or refurbished only</p></> : <p className="text-[0.9375rem] text-muted">No current price</p>}
@@ -40,8 +41,10 @@ export function ProductCard({ card: c, i = 0, paying, eager }: { card: Card; i?:
           </div>
           {c.relation === "similar" && <p className="mt-1.5 text-sm text-warn">Similar, not the exact item</p>}
           {c.split && <p className="mt-1.5 text-sm text-warn">Stores disagree widely, check the seller</p>}
-          {c.score.status === "scored" && c.score.tooLow && <p className="mt-1.5 text-sm text-warn">Unusually low, check the seller</p>}
+          {c.score.status === "scored" && c.score.tooLow && !note && <p className="mt-1.5 text-sm text-warn">Unusually low, check the seller</p>}
           {c.claim?.verdict === "inflated" && <p className="mt-1.5 text-sm text-warn">Store&apos;s {c.claim.claimedPercent}% off claim looks inflated</p>}
+          {c.score.status === "scored" && c.score.wait && !note && <p className="mt-1.5 text-sm text-muted">Often drops lower, consider waiting</p>}
+          {note && <div className="mt-2.5 space-y-0.5 border-t border-line pt-2.5 text-sm text-muted">{note}</div>}
         </div>
       </div>
     </article>

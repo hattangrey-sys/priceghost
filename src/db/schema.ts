@@ -139,7 +139,21 @@ export const retailers = pgTable("retailers", {
   domain: text("domain").notNull().unique(),
   name: text("name").notNull(),
   createdAt: created(),
+  /** Host of the shop's own site as its links spell it, e.g. "www.shop.ca". Used to reach its cart and store assistant. */
+  host: text("host"),
+  /** Kinds of policy page the catalogue lists for the shop: refund, shipping, contact, terms, privacy. */
+  policies: text("policies").array().notNull().default(sql`'{}'::text[]`),
+  /** Facts we found out about the seller, and when. Null until checked. lib/trust turns them into a score. */
+  trust: jsonb("trust").$type<TrustRecord>(),
+  trustCheckedAt: ts("trust_checked_at"),
+  /** Set when a shop's own cart or assistant can't be reached, so we stop asking for a while. */
+  storeDownUntil: ts("store_down_until"),
+  storeDownReason: text("store_down_reason"),
+  offersCheckedAt: ts("offers_checked_at"),
 });
+/** Walk-in stores by country, and when the web address was registered. */
+export type TrustRecord = { stores: Record<string, { n: number; city: string | null }>; registered: string | null; locationsChecked: boolean; domainChecked: boolean };
+export type RiskClass = "verified" | "established" | "incomplete" | "elevated" | "counterfeit";
 
 /** Times a store asked far less than most others for one product. Two different products and we stop trusting its prices. */
 export const retailerFlags = pgTable("retailer_flags", {
@@ -171,6 +185,8 @@ export const listings = pgTable("listings", {
   currency: text("currency").notNull(),
   deliveryNote: text("delivery_note"),
   sellerRating: real("seller_rating"),
+  /** Country the source says this ships from. Null when it didn't say, which is not proof of anything. */
+  shipsFrom: text("ships_from"),
   matchType: matchEnum("match_type").notNull(),
   matchConfidence: real("match_confidence").notNull(),
   verifiedAt: ts("verified_at").notNull(),
@@ -349,3 +365,156 @@ export const jobRuns = pgTable("job_runs", {
   durationMs: integer("duration_ms").notNull(),
   createdAt: created(),
 }, (t) => [index("job_runs_time_idx").on(t.job, t.createdAt)]);
+
+/* ───────────── Coupons and promotions ───────────── */
+/** Where offers come from. Only sources that publish offers officially, or shoppers, are allowed in. */
+export const couponSources = pgTable("coupon_sources", {
+  id: text("id").primaryKey(),
+  label: text("label").notNull(),
+  kind: text("kind").$type<"store" | "network" | "cart" | "community">().notNull(),
+  /** The retailer or brand itself put the offer there. */
+  official: boolean("official").notNull(),
+  lastRunAt: ts("last_run_at"),
+  lastOk: boolean("last_ok"),
+  lastDetail: text("last_detail"),
+});
+export type OfferKind = "percentage" | "fixed" | "free_shipping" | "first_order" | "student" | "referral" | "newsletter" | "app" | "seasonal" | "loyalty" | "bundle" | "automatic" | "rebate" | "cashback";
+/** Coupon codes and promotions. A row without a code is a promotion that needs none, such as free shipping over a minimum. */
+export const coupons = pgTable("coupons", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  retailerId: uuid("retailer_id").notNull().references(() => retailers.id, { onDelete: "cascade" }),
+  sourceId: text("source_id").notNull().references(() => couponSources.id),
+  /** The source's own id, or a fingerprint of the wording, so re-reading a source updates rather than duplicates. */
+  externalId: text("external_id").notNull(),
+  market: text("market").notNull(),
+  kind: text("kind").$type<OfferKind>().notNull(),
+  code: text("code"),
+  title: text("title").notNull(),
+  /** The source's exact words. */
+  sourceText: text("source_text").notNull(),
+  sourceUrl: text("source_url"),
+  valueType: text("value_type").$type<"percent" | "fixed" | "free_shipping" | "unknown">().notNull(),
+  /** Whole percent, or cents. */
+  value: integer("value"),
+  /** Withdrawn offers stay for the record but are never shown as usable. */
+  status: text("status").$type<"active" | "upcoming" | "expired" | "failed" | "withdrawn">().notNull().default("active"),
+  startsAt: ts("starts_at"),
+  endsAt: ts("ends_at"),
+  submittedBy: text("submitted_by").references(() => user.id, { onDelete: "set null" }),
+  /** Last time the source still listed it. */
+  seenAt: ts("seen_at").notNull().defaultNow(),
+  lastTestedAt: ts("last_tested_at"),
+  createdAt: created(),
+}, (t) => [uniqueIndex("coupon_source_uq").on(t.sourceId, t.retailerId, t.externalId, t.market), index("coupon_retailer_idx").on(t.retailerId, t.market, t.status)]);
+export type RestrictionKind = "min_spend" | "excludes_sale" | "excludes" | "only" | "region" | "new_customers" | "members" | "student" | "payment" | "usage" | "no_combine" | "combines" | "app" | "other";
+export const couponRestrictions = pgTable("coupon_restrictions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  couponId: uuid("coupon_id").notNull().references(() => coupons.id, { onDelete: "cascade" }),
+  kind: text("kind").$type<RestrictionKind>().notNull(),
+  text: text("text").notNull(),
+  amount: integer("amount"),
+  values: jsonb("values").$type<string[]>().notNull().default([]),
+}, (t) => [index("restriction_coupon_idx").on(t.couponId)]);
+export type AttemptResult = "applied" | "expired" | "invalid" | "ineligible" | "sign_in" | "no_combine" | "not_applied" | "unavailable";
+/** Each time a code was tried in a store's own cart. */
+export const couponAttempts = pgTable("coupon_attempts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  couponId: uuid("coupon_id").notNull().references(() => coupons.id, { onDelete: "cascade" }),
+  variantId: uuid("variant_id").references(() => productVariants.id, { onDelete: "set null" }),
+  method: text("method").$type<"store_cart">().notNull(),
+  result: text("result").$type<AttemptResult>().notNull(),
+  /** The store's own code and words for a refusal. */
+  storeCode: text("store_code"),
+  storeMessage: text("store_message"),
+  /** How much of the product's price came off, in hundredths of a percent. An amount would let the price be worked out later. */
+  share: integer("share"),
+  /** Other coupons in the same cart. Empty when it was tried alone. */
+  withIds: jsonb("with_ids").$type<string[]>().notNull().default([]),
+  createdAt: created(),
+}, (t) => [index("attempt_coupon_idx").on(t.couponId, t.createdAt)]);
+/** "It worked" and "it didn't work", one per person per coupon per day. */
+export const couponReports = pgTable("coupon_reports", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  couponId: uuid("coupon_id").notNull().references(() => coupons.id, { onDelete: "cascade" }),
+  reporter: text("reporter").notNull(),
+  worked: boolean("worked").notNull(),
+  day: text("day").notNull(),
+  createdAt: created(),
+}, (t) => [uniqueIndex("coupon_report_uq").on(t.couponId, t.reporter, t.day)]);
+/** Whether an offer applies to a product, and how we know. */
+export const productCoupons = pgTable("product_coupons", {
+  couponId: uuid("coupon_id").notNull().references(() => coupons.id, { onDelete: "cascade" }),
+  variantId: uuid("variant_id").notNull().references(() => productVariants.id, { onDelete: "cascade" }),
+  applies: text("applies").$type<"yes" | "no" | "unknown">().notNull(),
+  reason: text("reason").notNull(),
+  checkedAt: ts("checked_at").notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.couponId, t.variantId] })]);
+
+/* ───────────── Deals ───────────── */
+export type CartLine = { kind: "item" | "discount" | "shipping" | "tax" | "total"; label: string; amount: number | null; note?: string };
+/** A store's own answer to "what would this cost?", from a cart we opened and closed. Cleared with prices. */
+export const cartQuotes = pgTable("cart_quotes", {
+  listingId: uuid("listing_id").notNull().references(() => listings.id, { onDelete: "cascade" }),
+  region: text("region").notNull(),
+  status: text("status").$type<"ok" | "out_of_stock" | "unavailable">().notNull(),
+  subtotal: integer("subtotal"),
+  /** Taken off without a code. */
+  automatic: integer("automatic"),
+  automaticTitles: jsonb("automatic_titles").$type<string[]>().notNull().default([]),
+  shipping: integer("shipping"),
+  shippingTitle: text("shipping_title"),
+  detail: text("detail"),
+  checkedAt: ts("checked_at").notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.listingId, t.region] }), index("quote_time_idx").on(t.checkedAt)]);
+/** Worked-out final prices, line by line. */
+export const finalPrices = pgTable("final_prices", {
+  listingId: uuid("listing_id").notNull().references(() => listings.id, { onDelete: "cascade" }),
+  region: text("region").notNull(),
+  lines: jsonb("lines").$type<CartLine[]>().notNull(),
+  total: integer("total"),
+  couponIds: jsonb("coupon_ids").$type<string[]>().notNull().default([]),
+  createdAt: created(),
+}, (t) => [primaryKey({ columns: [t.listingId, t.region] })]);
+/** One row per product that passed every check. Prices live in listings; this keeps the judgement, not the price. */
+export const deals = pgTable("deals", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  variantId: uuid("variant_id").notNull().references(() => productVariants.id, { onDelete: "cascade" }),
+  retailerId: uuid("retailer_id").notNull().references(() => retailers.id, { onDelete: "cascade" }),
+  market: text("market").notNull(),
+  category: text("category"),
+  classification: text("classification").notNull(),
+  score: smallint("score").notNull(),
+  trustScore: smallint("trust_score"),
+  evidence: jsonb("evidence").$type<string[]>().notNull().default([]),
+  status: text("status").$type<"live" | "unconfirmed" | "ended" | "withdrawn">().notNull(),
+  failures: smallint("failures").notNull().default(0),
+  foundAt: ts("found_at").notNull().defaultNow(),
+  verifiedAt: ts("verified_at"),
+}, (t) => [uniqueIndex("deal_uq").on(t.variantId, t.retailerId, t.market), index("deal_status_idx").on(t.market, t.status, t.verifiedAt)]);
+export const dealChecks = pgTable("deal_checks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  dealId: uuid("deal_id").notNull().references(() => deals.id, { onDelete: "cascade" }),
+  source: text("source").notNull(),
+  method: text("method").$type<"store_cart" | "catalogue">().notNull(),
+  ok: boolean("ok").notNull(),
+  detail: text("detail").notNull(),
+  createdAt: created(),
+}, (t) => [index("deal_check_idx").on(t.dealId, t.createdAt)]);
+export const REPORT_KINDS = ["coupon_expired", "coupon_failed", "wrong_price", "wrong_version", "misleading_discount", "suspicious_seller", "unavailable", "wrong_shipping"] as const;
+export type ReportKind = (typeof REPORT_KINDS)[number];
+/** Problems shoppers tell us about. They set off a re-check; they are never treated as proof. */
+export const dealReports = pgTable("deal_reports", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind: text("kind").$type<ReportKind>().notNull(),
+  variantId: uuid("variant_id").references(() => productVariants.id, { onDelete: "cascade" }),
+  retailerId: uuid("retailer_id").references(() => retailers.id, { onDelete: "cascade" }),
+  listingId: uuid("listing_id").references(() => listings.id, { onDelete: "set null" }),
+  couponId: uuid("coupon_id").references(() => coupons.id, { onDelete: "cascade" }),
+  market: text("market").notNull(),
+  reporter: text("reporter").notNull(),
+  note: text("note"),
+  status: text("status").$type<"open" | "confirmed" | "not_confirmed" | "needs_review">().notNull().default("open"),
+  outcome: text("outcome"),
+  createdAt: created(),
+  checkedAt: ts("checked_at"),
+}, (t) => [index("deal_report_idx").on(t.status, t.createdAt), index("deal_report_shop_idx").on(t.retailerId, t.kind)]);

@@ -4,7 +4,8 @@ import { db, schema as t } from "@/db";
 import { policy } from "../sources/registry";
 import { MARKETS, type Market, type SourceOffer, type SourceProduct } from "../sources/types";
 import { colourClash, brandFrom, conflict, normalizeGtin, partKey, variantKey, variantLabel } from "./match";
-import { priceGroups } from "../intel/verify";
+import { findRegular, setAside } from "../intel/verify";
+import { copyWords } from "../trust/assess";
 import { categoryOf } from "./query";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -32,10 +33,14 @@ export async function ingest(source: string, market: Market, list: SourceProduct
     .filter((p) => p.offers.length > 0);
   if (!usable.length) return [];
 
-  const shops = new Map<string, string>();
-  for (const p of usable) for (const o of p.offers) shops.set(o.retailer.domain, o.retailer.name);
+  const shops = new Map<string, SourceOffer["retailer"]>();
+  for (const p of usable) for (const o of p.offers) shops.set(o.retailer.domain, o.retailer);
   const domains = [...shops.keys()].sort();
-  await db.insert(t.retailers).values(domains.map((d) => ({ domain: d, name: shops.get(d)!.slice(0, 80) }))).onConflictDoNothing();
+  await db.insert(t.retailers).values(domains.map((d) => { const r = shops.get(d)!; return { domain: d, name: r.name.slice(0, 80), host: r.host ?? null, policies: r.policies ?? [] }; })).onConflictDoUpdate({
+    target: t.retailers.domain,
+    set: { host: sql`coalesce(excluded.host, ${t.retailers.host})`, policies: sql`case when cardinality(excluded.policies) > 0 then excluded.policies else ${t.retailers.policies} end` },
+    setWhere: sql`(excluded.host is not null and excluded.host is distinct from ${t.retailers.host}) or (cardinality(excluded.policies) > 0 and excluded.policies <> ${t.retailers.policies})`,
+  });
   const retailerId = new Map((await db.select().from(t.retailers).where(inArray(t.retailers.domain, domains))).map((r) => [r.domain, r.id]));
 
   // Groups the source already made go first, so lone listings have something to join.
@@ -108,12 +113,12 @@ async function saveProduct(tx: Tx, source: string, market: Market, p: SourceProd
   for (const [key, os] of groups) for (const o of os) {
     const clash = conflict(p.title, o.title) ?? (colourClash(p.title, o.options.map((x) => x.label).join(" "), o.title) ? "different colour" : null);
     const vague = hasOptions && key === "default";
-    const matchType = clash || vague ? "similar" as const : "exact" as const;
+    const matchType = clash || vague || copyWords(o.title) ? "similar" as const : "exact" as const;
     values.set(o.externalId, {
       source, externalId: o.externalId, market, variantId: variantId.get(key)!, retailerId: retailerId.get(o.retailer.domain)!,
       title: o.title.slice(0, 300), url: o.url, imageUrl: o.imageUrl, condition: o.condition, availability: o.availability,
-      price: o.price, listPrice: o.listPrice, shipping: o.shipping, currency: o.currency, deliveryNote: o.deliveryNote, sellerRating: o.sellerRating,
-      matchType, matchConfidence: clash ? 0.3 : vague ? 0.5 : o.identifiers.some((i) => i.type === "gtin") ? 1 : 0.9, verifiedAt: now,
+      price: o.price, listPrice: o.listPrice, shipping: o.shipping, currency: o.currency, deliveryNote: o.deliveryNote, sellerRating: o.sellerRating, shipsFrom: o.shipsFrom ?? null,
+      matchType, matchConfidence: clash || copyWords(o.title) ? 0.3 : vague ? 0.5 : o.identifiers.some((i) => i.type === "gtin") ? 1 : 0.9, verifiedAt: now,
     });
   }
   const ex = (c: string) => sql.raw(`excluded.${c}`);
@@ -122,6 +127,8 @@ async function saveProduct(tx: Tx, source: string, market: Market, p: SourceProd
     set: {
       variantId: ex("variant_id"), retailerId: ex("retailer_id"), title: ex("title"), url: ex("url"), imageUrl: ex("image_url"), condition: ex("condition"), availability: ex("availability"),
       price: ex("price"), listPrice: ex("list_price"), shipping: ex("shipping"), currency: ex("currency"), deliveryNote: ex("delivery_note"), sellerRating: ex("seller_rating"),
+      // One lookup can know where an offer ships from when the next one doesn't say.
+      shipsFrom: sql`coalesce(excluded.ships_from, ${t.listings.shipsFrom})`,
       matchType: ex("match_type"), matchConfidence: ex("match_confidence"), verifiedAt: ex("verified_at"),
     },
   });
@@ -153,13 +160,15 @@ async function saveProduct(tx: Tx, source: string, market: Market, p: SourceProd
 
 /** Notes which stores ask far less than most others for this product. No prices are kept. */
 async function flagStores(tx: Tx, productId: string, market: Market, variants: string[]) {
-  const rows = await tx.select({ v: t.listings.variantId, r: t.listings.retailerId, price: sql<number>`min(${t.listings.price})::int` }).from(t.listings)
+  const rows = await tx.select({ v: t.listings.variantId, r: t.listings.retailerId, domain: t.retailers.domain, home: sql<boolean>`coalesce(bool_or(${t.listings.shipsFrom} = ${market}), false)`, price: sql<number>`min(${t.listings.price})::int`, list: sql<number | null>`max(${t.listings.listPrice})::int` })
+    .from(t.listings).innerJoin(t.retailers, eq(t.retailers.id, t.listings.retailerId))
     .where(and(inArray(t.listings.variantId, variants), eq(t.listings.market, market), eq(t.listings.matchType, "exact"), inArray(t.listings.condition, ["new", "unknown"]), sql`${t.listings.price} is not null and ${t.listings.availability} <> 'out_of_stock'`))
-    .groupBy(t.listings.variantId, t.listings.retailerId);
+    .groupBy(t.listings.variantId, t.listings.retailerId, t.retailers.domain);
   const low = new Set<string>();
   for (const g of Map.groupBy(rows, (r) => r.v).values()) {
-    const p = priceGroups(g.map((r) => r.price));
-    if (p?.kind === "outliers") for (const r of g) if (r.price < p.high.from) low.add(r.r);
+    const stores = g.map((r) => ({ ...r, home: r.home || (market === "CA" && r.domain.endsWith(".ca")) }));
+    const regular = findRegular(stores.filter((s) => s.home).map((s) => ({ price: s.price, listPrice: s.list })));
+    for (const id of setAside(stores.map((s) => ({ id: s.r, price: s.price, home: s.home, onSale: !!regular && s.home && !!s.list && Math.abs(s.list - regular.price) <= regular.price * 0.03 }))).low) low.add(id);
   }
   if (low.size) await tx.insert(t.retailerFlags).values([...low].map((retailerId) => ({ retailerId, productId })))
     .onConflictDoUpdate({ target: [t.retailerFlags.retailerId, t.retailerFlags.productId], set: { seenAt: new Date() } });

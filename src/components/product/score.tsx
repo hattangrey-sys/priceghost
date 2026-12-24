@@ -2,20 +2,20 @@ import type { DealClass, GhostScore } from "@/lib/intel/score";
 import { cn } from "@/lib/cn";
 import { GhostMark } from "../ghost/ghost";
 
-export const TONE: Record<DealClass, "good" | "even" | "care"> = { "Exceptional Deal": "good", "Great Deal": "good", "Good Deal": "good", "Fair Price": "even", "Wait for a Better Price": "care", Overpriced: "care" };
+export const TONE: Record<DealClass, "good" | "even" | "care"> = { "Exceptional Deal": "good", "Excellent Deal": "good", "Good Deal": "good", "Fair Price": "even", Overpriced: "care", "Suspicious Discount": "care", "Unverified Offer": "even" };
 const text = { good: "text-accent", even: "text-text", care: "text-warn" };
 
 export function ScoreChip({ score, className }: { score: GhostScore; className?: string }) {
-  if (score.status === "insufficient") return <span className={cn("text-sm text-muted", className)}>Not enough to score</span>;
+  if (score.status === "insufficient") return <span className={cn("text-sm text-muted", className)}>Unverified offer</span>;
   return (
     <span className={cn("inline-flex items-center gap-1.5 text-sm font-medium", text[TONE[score.classification]], className)}>
       <span className="tnum grid h-6 min-w-8 place-items-center rounded-md border border-current/35 px-1.5 text-[0.8125rem] leading-none"><span className="sr-only">Ghost Score </span>{score.score}</span>
-      {score.classification === "Wait for a Better Price" ? "Consider waiting" : score.classification}
+      {score.classification}
     </span>
   );
 }
 
-const ZONES = [{ to: 38, name: "Overpriced" }, { to: 60, name: "Fair" }, { to: 74, name: "Good" }, { to: 88, name: "Great" }, { to: 100, name: "Exceptional" }];
+const ZONES = [{ to: 38, name: "Overpriced" }, { to: 60, name: "Fair" }, { to: 74, name: "Good" }, { to: 88, name: "Excellent" }, { to: 100, name: "Exceptional" }];
 /** A ruler, not a dial: you can see how close the price sits to the next verdict. */
 export function ScoreScale({ score }: { score: Extract<GhostScore, { status: "scored" }> }) {
   const tone = TONE[score.classification];

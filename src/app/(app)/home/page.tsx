@@ -12,10 +12,11 @@ import { ButtonLink } from "@/components/ui/button";
 import { CardGridSkeleton, Notice, Skeleton } from "@/components/ui/states";
 import { db, schema as t } from "@/db";
 import { CATEGORIES, dealQueries } from "@/lib/catalog/query";
-import { findDeals, getCards, refreshProducts, trendingProductIds } from "@/lib/catalog/service";
+import { getCards, refreshProducts, trendingProductIds } from "@/lib/catalog/service";
+import { findDeals } from "@/lib/deals/service";
 import { formatMoney, percentBelow } from "@/lib/money";
 import { one } from "@/lib/params";
-import { getMarket, getViewer, type Viewer } from "@/lib/session";
+import { getMarket, getRegion, getViewer, type Viewer } from "@/lib/session";
 import type { Market } from "@/lib/sources/types";
 export const metadata: Metadata = { title: "Home" };
 
@@ -29,7 +30,7 @@ export default async function Home({ searchParams }: PageProps<"/home">) {
         <div className="mt-5 flex flex-wrap gap-2"><ButtonLink href="/scan" size="sm"><ScanLine size={16} />Scan a barcode or photo</ButtonLink>{(mine.length ? mine : CATEGORIES).slice(0, 4).map((c) => <ButtonLink key={c.slug} href={`/explore?c=${c.slug}`} size="sm" variant="quiet">{c.label}</ButtonLink>)}</div></div>
       {v && <Suspense fallback={<Section title="Your watchlist" className="mt-16"><Skeleton className="h-28" /></Section>}><Watching v={v} market={market} /></Suspense>}
       {v?.profile.personalize && <Suspense><Recent v={v} market={market} /></Suspense>}
-      <Section title={mine.length ? "Good prices in your categories" : "Good prices right now"} className="mt-16" aside={<Link href="/deals" className="link">All deals</Link>}><Suspense fallback={<CardGridSkeleton n={4} />}><Picks market={market} queries={dealQueries((mine.length ? mine : CATEGORIES.filter((c) => ["headphones", "storage", "kitchen", "toys"].includes(c.slug))).slice(0, 4))} /></Suspense></Section>
+      <Section title={mine.length ? "Real deals in your categories" : "Real deals right now"} className="mt-16" aside={<Link href="/deals" className="link">All deals</Link>}><Suspense fallback={<CardGridSkeleton n={4} />}><Picks market={market} queries={dealQueries((mine.length ? mine : CATEGORIES.filter((c) => ["headphones", "storage", "kitchen", "toys"].includes(c.slug))).slice(0, 4))} /></Suspense></Section>
       <Suspense><Trending market={market} /></Suspense>
     </>
   );
@@ -57,8 +58,10 @@ async function Recent({ v, market }: { v: Viewer; market: Market }) {
   return <Section title="Recently viewed" className="mt-16"><CardRow cards={await getCards(ids, market)} /></Section>;
 }
 async function Picks({ queries, market }: { queries: string[]; market: Market }) {
-  const d = await findDeals(market, queries, 8);
-  return d.problem ? <Notice tone="warn">{d.problem}</Notice> : d.cards.length ? <CardGrid cards={d.cards.slice(0, d.cards.length >= 8 ? 8 : 4)} /> : <p className="text-muted">Nothing we checked is clearly cheaper than usual right now.</p>;
+  const d = await findDeals(market, queries, { limit: 8, region: await getRegion() });
+  if (d.problem) return <Notice tone="warn">{d.problem}</Notice>;
+  if (d.deals.length) return <CardGrid cards={d.deals.map((x) => x.card)} />;
+  return <p className="measure text-soft">Nothing to recommend right now. We compared {d.scanned} products and none was clearly cheaper than normal at a store we could check. <Link href="/deals" className="link">See what we found</Link></p>;
 }
 async function Trending({ market }: { market: Market }) {
   const ids = await trendingProductIds(10);

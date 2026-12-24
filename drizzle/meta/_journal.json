@@ -36,6 +36,13 @@
       "when": 1798096566477,
       "tag": "0004_retailer_flags",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798103624070,
+      "tag": "0005_deal_intelligence",
+      "breakpoints": true
     }
   ]
 }

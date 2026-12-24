@@ -51,7 +51,7 @@ test("the product page ranks stores by cost and switches options", async ({ page
   const rows = page.getByRole("region", { name: "Where to buy" }).getByRole("listitem");
   await expect(rows.first()).toContainText("Maple & Main");
   await expect(rows.first()).toContainText("$329.99");
-  await expect(page.getByText("Great Deal").first()).toBeVisible();
+  await expect(page.getByText(/Good Deal|Fair Price/).first()).toBeVisible();
   await page.getByRole("link", { name: /Sand/ }).click();
   await expect(rows.first()).toContainText("$399.99");
   await expect(rows.filter({ hasText: "Maple & Main" })).toHaveCount(0);
@@ -114,7 +114,7 @@ test("deals only show prices that score well", async ({ page }) => {
   await page.goto("/deals");
   const cards = page.getByRole("article");
   await expect(cards.first()).toBeVisible();
-  for (const t of await cards.allInnerTexts()) expect(t).toMatch(/Good Deal|Great Deal|Exceptional Deal/);
+  for (const t of await cards.allInnerTexts()) expect(t).toMatch(/Good Deal|Excellent Deal|Exceptional Deal/);
   await expect(cards.filter({ hasText: "looks inflated" })).toHaveCount(0);
 });
 

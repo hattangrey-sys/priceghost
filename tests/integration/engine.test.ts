@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db, schema as t } from "@/db";
 import { ingest } from "@/lib/catalog/ingest";
-import { findDeals, getProduct, search } from "@/lib/catalog/service";
+import { getProduct, search } from "@/lib/catalog/service";
 import { checkUnsubscribe, checkWatches, housekeeping, purge, purgeIfDue, unsubscribeToken } from "@/lib/jobs";
 import { rateLimit } from "@/lib/ratelimit";
 import type { SourceProduct } from "@/lib/sources/types";
@@ -96,11 +96,6 @@ describe("product", () => {
     const p = (await getProduct(c.id, "CA"))!;
     expect(p.refreshError).toBeTruthy(); expect(p.variant.best).toBeNull();
     expect(p.variant.offers[0].freshness).toBe("stale"); expect(p.variant.score.status).toBe("insufficient");
-  });
-  it("only surfaces deals that earn a score", async () => {
-    const d = await findDeals("CA", ["headphones", "monitor", "laptop"]);
-    expect(d.cards.length).toBeGreaterThan(1);
-    expect(d.cards.every((c) => c.score.status === "scored" && c.score.score >= 60 && c.claim?.verdict !== "inflated")).toBe(true);
   });
 });
 

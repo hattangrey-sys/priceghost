@@ -7,7 +7,7 @@ services:
     plan: free
     region: virginia
     # Development packages are needed to build, and Render's production mode would skip them.
-    buildCommand: npm ci --include=dev && npm run build:hosted
+    buildCommand: npm ci --include=dev && npm run build
     # The free plan runs the site with 512 MB of memory. The build needs more than that, so the limit is only set here.
     startCommand: NODE_OPTIONS=--max-old-space-size=384 npm start
     healthCheckPath: /api/health

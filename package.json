@@ -5,8 +5,8 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "dev": "next dev",
+    "prebuild": "tsx scripts/hosted-setup.ts",
     "build": "next build",
-    "build:hosted": "tsx scripts/hosted-build.ts",
     "start": "next start",
     "lint": "eslint",
     "db:generate": "drizzle-kit generate",

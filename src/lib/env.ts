@@ -28,6 +28,9 @@ export const env = {
   },
   upcitemdb: { key: process.env.UPCITEMDB_KEY ?? "", enabled: bool(process.env.UPCITEMDB_ENABLED) || !!process.env.UPCITEMDB_KEY },
   feedsJson: process.env.AFFILIATE_FEEDS_JSON ?? "",
+  /** Coupon feeds from affiliate networks. Each needs the owner's own approved publisher account. */
+  impact: { sid: process.env.IMPACT_ACCOUNT_SID ?? "", token: process.env.IMPACT_AUTH_TOKEN ?? "" },
+  awin: { publisherId: process.env.AWIN_PUBLISHER_ID ?? "", token: process.env.AWIN_API_TOKEN ?? "" },
   /** Comma list of source ids that have given written permission to retain price history. */
   historyConsent: (process.env.HISTORY_CONSENT_SOURCES ?? "").split(",").map((s) => s.trim()).filter(Boolean),
 

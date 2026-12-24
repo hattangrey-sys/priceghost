@@ -7,6 +7,7 @@ import { db, schema as t } from "@/db";
 import { auth } from "./auth";
 import { env } from "./env";
 import { PLANS, planFromSubscription, type Plan } from "./plans";
+import { regionOf, type Region } from "./pricing";
 import { MARKETS, type Market } from "./sources/types";
 
 export type Viewer = {
@@ -41,6 +42,9 @@ export const getMarket = cache(async (): Promise<Market> => {
   const m = v?.profile.market ?? (await cookies()).get("pg_market")?.value;
   return m && m in MARKETS ? (m as Market) : "CA";
 });
+
+/** The province used for delivery and tax estimates. */
+export const getRegion = cache(async (): Promise<Region> => regionOf(await getMarket(), (await cookies()).get("pg_region")?.value));
 
 /** Only same-site paths, so ?next= can't send people elsewhere. */
 export const safeNext = (n: unknown) => (typeof n === "string" && /^\/(?![/\\])[^\s\\]*$/.test(n) ? n : "/home");

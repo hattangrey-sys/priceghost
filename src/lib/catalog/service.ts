@@ -5,11 +5,14 @@ import { db, schema as t } from "@/db";
 import { formatMoney } from "../money";
 import { ghostScore, explain, type GhostScore, type ScoreInput } from "../intel/score";
 import { dailyLows, historyStats, type DayPoint, type HistoryStats } from "../intel/stats";
-import { explainSplit, priceGroups, verifyClaim, type ClaimCheck, type PriceGroups } from "../intel/verify";
+import { explainSplit, findRegular, setAside, verifyClaim, type ClaimCheck, type PriceGroups, type RegularPrice } from "../intel/verify";
 import { median } from "../intel/math";
 import { valueIndex } from "../intel/compare";
 import { liveSources, policy, sourceById } from "../sources/registry";
 import { freshness, type Freshness } from "../sources/policy";
+import { DEFAULT_REGION } from "../pricing";
+import { TRUST_RULES } from "../trust/assess";
+import { viewSeller, type SellerView } from "../trust/service";
 import { MARKETS, SourceError, type Condition, type Market, type SourceProduct } from "../sources/types";
 import { completed, ingest, mapLimit, markComplete } from "./ingest";
 import { brandFrom, modelTokens, normalizeGtin, relateToQuery, tokens, type Relation } from "./match";
@@ -24,17 +27,26 @@ export type Offer = {
   verifiedAt: string; freshness: Freshness; claim: ClaimCheck | null;
   /** Set aside, so it never wins or sets the market: "price" is far below most stores, "store" has done that before. */
   suspicious: "price" | "store" | null;
+  seller: SellerView;
+  /** The store's own cart confirmed this price in the last few minutes. `automatic` came off without a code. */
+  cart: { at: string; automatic: number; automaticTitles: string[]; shippingTitle: string | null } | null;
 };
+/** What it normally costs. "regular" is proven by several stores, "typical" is the middle of what stores ask today. */
+export type Usual = { price: number; kind: "regular" | "typical" };
 export type ProductCard = {
   id: string; variantId: string; variantLabel: string; title: string; brand: string | null; category: string | null; imageUrl: string | null;
   rating: { value: number; count: number } | null; price: number | null; shipping: number | null; listPrice: number | null; currency: string;
   stores: number; retailer: string | null; condition: Condition | null; verifiedAt: string | null; inStock: boolean;
   score: GhostScore; verdict: string; claim: ClaimCheck | null; marketMedian: number | null; split: boolean; value: number | null;
   relation: Relation; usedFrom: number | null; specs: { name: string; value: string }[]; features: string[]; aiAllowed: boolean;
+  best: Offer | null; usual: Usual | null; regular: RegularPrice | null; lowestSeen: number | null; offers: Offer[];
 };
 export type VariantView = {
   id: string; label: string; options: { name: string; label: string }[]; offers: Offer[]; best: Offer | null; cheapest: Offer | null;
   score: GhostScore; verdict: string; history: DayPoint[]; stats: HistoryStats | null; marketMedian: number | null; split: PriceGroups | null;
+  usual: Usual | null; regular: RegularPrice | null;
+  /** A lower price we didn't pick, and why. */
+  passedOver: { offer: Offer; why: "abroad" | "origin" | "seller" } | null;
 };
 export type ProductView = {
   id: string; title: string; brand: string | null; model: string | null; category: string | null; description: string | null; imageUrl: string | null;
@@ -43,17 +55,27 @@ export type ProductView = {
   historyAllowed: boolean; refreshError: string | null; aiAllowed: boolean;
 };
 
-type ListingRow = typeof t.listings.$inferSelect & { retailer: { id: string; name: string; domain: string }; productId: string; distrusted: boolean };
+type Quote = typeof t.cartQuotes.$inferSelect;
+type ListingRow = typeof t.listings.$inferSelect & { retailer: { id: string; name: string; domain: string }; productId: string; distrusted: boolean; seller: SellerView; quote: Quote | null };
 type VariantRow = typeof t.productVariants.$inferSelect;
 
 /* ───────────── Loading ───────────── */
-async function loadListings(where: { productIds: string[] }, market: Market): Promise<ListingRow[]> {
+async function loadListings(where: { productIds: string[] }, market: Market, region?: string): Promise<ListingRow[]> {
   if (!where.productIds.length) return [];
-  const rows = await db.select({ l: t.listings, r: { id: t.retailers.id, name: t.retailers.name, domain: t.retailers.domain }, productId: t.productVariants.productId,
-    flags: sql<number>`(select count(*)::int from ${t.retailerFlags} f where f.retailer_id = ${t.retailers.id} and f.product_id <> ${t.productVariants.productId} and f.seen_at > now() - interval '90 days')` })
+  const rows = await db.select({ l: t.listings, r: t.retailers, q: t.cartQuotes, productId: t.productVariants.productId,
+    flags: sql<number>`(select count(*)::int from ${t.retailerFlags} f where f.retailer_id = ${t.retailers.id} and f.product_id <> ${t.productVariants.productId} and f.seen_at > now() - interval '90 days')`,
+    reports: sql<number>`(select count(distinct d.reporter)::int from ${t.dealReports} d where d.retailer_id = ${t.retailers.id} and d.kind = 'suspicious_seller' and d.created_at > now() - interval '90 days')`,
+    // Decided by a person after a report, so it survives the next refresh.
+    wrong: sql<boolean>`exists (select 1 from ${t.dealReports} d where d.listing_id = ${t.listings.id} and d.kind = 'wrong_version' and d.status = 'confirmed')`,
+    barred: sql<boolean>`exists (select 1 from ${t.dealReports} d where d.retailer_id = ${t.retailers.id} and d.kind = 'suspicious_seller' and d.status = 'confirmed')` })
     .from(t.listings).innerJoin(t.productVariants, eq(t.productVariants.id, t.listings.variantId)).innerJoin(t.retailers, eq(t.retailers.id, t.listings.retailerId))
+    .leftJoin(t.cartQuotes, and(eq(t.cartQuotes.listingId, t.listings.id), eq(t.cartQuotes.region, region ?? DEFAULT_REGION[market])))
     .where(and(inArray(t.productVariants.productId, where.productIds), eq(t.listings.market, market)));
-  return rows.map((x) => ({ ...x.l, retailer: x.r, productId: x.productId, distrusted: x.flags >= 2 }));
+  // eBay is one address for many sellers, so what one of them did says nothing about the rest.
+  return rows.map((x) => (x.l.source === "ebay" ? { ...x, flags: 0, reports: 0 } : x)).map((x) => ({
+    ...x.l, ...(x.wrong ? { matchType: "similar" as const } : {}), retailer: { id: x.r.id, name: x.r.name, domain: x.r.domain }, productId: x.productId, distrusted: x.flags >= 2 || x.barred, quote: x.q,
+    seller: viewSeller(x.r, { source: x.l.source, market, shipsFrom: x.l.shipsFrom, sellerRating: x.l.sellerRating, lowballed: x.flags, reports: x.reports }),
+  }));
 }
 
 async function loadHistory(variantIds: string[], market: Market, days = 365): Promise<Map<string, DayPoint[]>> {
@@ -73,6 +95,20 @@ async function loadHistory(variantIds: string[], market: Market, days = 365): Pr
 /* ───────────── Judging one variant ───────────── */
 const comparable = (c: Condition) => c === "new" || c === "unknown";
 const buyable = (o: Offer) => o.price != null && o.freshness === "current" && o.matchType === "exact" && o.availability !== "out_of_stock";
+const risky = (o: Offer) => o.seller.risk === "elevated" || o.seller.risk === "counterfeit";
+
+/** A listing, corrected by the store's own cart where we've asked it in the last few minutes. */
+function toOffer(l: ListingRow): Offer {
+  const q = l.quote && freshness(l.source, l.quote.checkedAt, 1) === "current" && l.quote.checkedAt >= new Date(l.verifiedAt.getTime() - 60_000) && l.quote.status !== "unavailable" ? l.quote : null;
+  const price = q?.status === "ok" && q.subtotal ? q.subtotal - (q.automatic ?? 0) : l.price, shipping = q?.status === "ok" && q.shipping != null ? q.shipping : l.shipping;
+  return {
+    id: l.id, source: l.source, retailer: l.retailer, title: l.title, url: l.url, imageUrl: l.imageUrl, condition: l.condition, availability: q?.status === "out_of_stock" ? "out_of_stock" : l.availability,
+    price, listPrice: l.listPrice, shipping, total: price == null ? null : price + (shipping ?? 0), currency: l.currency,
+    deliveryNote: l.deliveryNote, sellerRating: l.sellerRating, matchType: l.matchType, confidence: l.matchConfidence, verifiedAt: l.verifiedAt.toISOString(),
+    freshness: freshness(l.source, l.verifiedAt, price), claim: null, suspicious: l.distrusted ? "store" : null, seller: l.seller,
+    cart: q?.status === "ok" ? { at: q.checkedAt.toISOString(), automatic: q.automatic ?? 0, automaticTitles: q.automaticTitles, shippingTitle: q.shippingTitle } : null,
+  };
+}
 
 function judge(rows: ListingRow[], history: DayPoint[], opts: { includeUsed?: boolean; preferred?: string[] } = {}) {
   const currency = rows[0]?.currency ?? "CAD";
@@ -80,12 +116,7 @@ function judge(rows: ListingRow[], history: DayPoint[], opts: { includeUsed?: bo
   // One row per store and condition: the cheapest, fresh ones first.
   const byStore = new Map<string, Offer>();
   for (const l of rows) {
-    const o: Offer = {
-      id: l.id, source: l.source, retailer: l.retailer, title: l.title, url: l.url, imageUrl: l.imageUrl, condition: l.condition, availability: l.availability,
-      price: l.price, listPrice: l.listPrice, shipping: l.shipping, total: l.price == null ? null : l.price + (l.shipping ?? 0), currency: l.currency,
-      deliveryNote: l.deliveryNote, sellerRating: l.sellerRating, matchType: l.matchType, confidence: l.matchConfidence, verifiedAt: l.verifiedAt.toISOString(),
-      freshness: freshness(l.source, l.verifiedAt, l.price), claim: null, suspicious: l.distrusted ? "store" : null,
-    };
+    const o = toOffer(l);
     // eBay is many sellers behind one domain, so its listings stay separate.
     const k = l.source === "ebay" ? l.id : `${l.retailerId}:${l.condition}:${l.matchType}`;
     const cur = byStore.get(k);
@@ -93,22 +124,31 @@ function judge(rows: ListingRow[], history: DayPoint[], opts: { includeUsed?: bo
     if (!cur || rank(o) < rank(cur)) byStore.set(k, o);
   }
   const offers = [...byStore.values()];
-  const fair = offers.filter((o) => buyable(o) && comparable(o.condition) && !o.suspicious);
-  const lows = new Map<string, number>();
-  for (const o of fair) lows.set(o.retailer.id, Math.min(lows.get(o.retailer.id) ?? Infinity, o.price!));
+  const home = (o: Offer) => o.seller.origin === "domestic";
+  /** Once any local store sells it, local prices are what "normal" means. Converted prices from abroad would only invent savings. */
+  const local = <T extends Offer>(l: T[]) => (l.some(home) ? l.filter(home) : l);
+  const cheapestPer = (l: Offer[]) => [...l.reduce((m, o) => { const c = m.get(o.retailer.id); return !c || o.price! < c.price! ? m.set(o.retailer.id, o) : m; }, new Map<string, Offer>()).values()];
+
+  const fair = cheapestPer(offers.filter((o) => buyable(o) && comparable(o.condition) && !o.suspicious && !risky(o)));
+  const regular = findRegular(local(fair).map((o) => ({ price: o.price!, listPrice: o.listPrice })));
   const past = historyStats(history, null);
   // A price it has really sold at before needs no caution.
-  const groups = past && past.days >= 7 && past.low <= Math.min(...lows.values()) ? null : priceGroups([...lows.values()]);
-  if (groups?.kind === "outliers") for (const o of fair) if (o.price! < groups.high.from) o.suspicious = "price";
-  const split = groups?.kind === "split" ? groups : null;
+  const known = past && past.days >= 7 && past.low <= Math.min(...fair.map((o) => o.price!));
+  const groups = known ? { low: new Set<string>(), split: null } : setAside(fair.map((o) => ({ id: o.retailer.id, price: o.price!, home: home(o), onSale: !!regular && home(o) && !!o.listPrice && Math.abs(o.listPrice - regular.price) <= regular.price * 0.03 })));
+  for (const o of offers) if (buyable(o) && comparable(o.condition) && !o.suspicious && groups.low.has(o.retailer.id)) o.suspicious = "price";
+  const split = groups.split;
+
   const pool = offers.filter((o) => buyable(o) && !o.suspicious && (comparable(o.condition) || opts.includeUsed));
   const lowest = (l: Offer[]) => l.reduce<Offer | null>((a, b) => (!a || b.total! < a.total! ? b : a), null);
   const cheapest = lowest(offers.filter((o) => buyable(o) && !o.suspicious));
-  // "Best" means cheapest among sound options: exact match, in stock, new, not a poorly rated seller.
-  const sound = pool.filter((o) => comparable(o.condition) && (o.sellerRating == null || o.sellerRating >= 95) && o.availability !== "backorder");
-  const best = lowest(sound) ?? lowest(pool);
+  // "Best" is the cheapest sound option: exact match, in stock, new, a seller without warning signs, and from this country if anyone here sells it.
+  const sound = pool.filter((o) => comparable(o.condition) && !risky(o) && (o.sellerRating == null || o.sellerRating >= 95) && o.availability !== "backorder");
+  const reliable = (o: Offer) => o.seller.score >= TRUST_RULES.recommend;
+  const best = lowest(sound.filter((o) => home(o) && reliable(o))) ?? lowest(sound.filter(home)) ?? lowest(sound.filter((o) => o.seller.origin !== "international" && reliable(o))) ?? lowest(sound.filter((o) => o.seller.origin !== "international")) ?? lowest(sound) ?? lowest(pool);
+  const under = best && comparable(best.condition) ? lowest(sound.filter((o) => o.total! < best.total! * 0.98)) : null;
+  const passedOver = under ? { offer: under, why: under.seller.origin === "international" ? "abroad" as const : best!.seller.origin === "domestic" && under.seller.origin === "unknown" ? "origin" as const : "seller" as const } : null;
 
-  const peers = pool.filter((o) => comparable(o.condition));
+  const peers = local(pool.filter((o) => comparable(o.condition) && !risky(o)));
   // Mixing "with shipping" and "without" would flatter whoever hides it, so use landed prices only if all are known.
   const allShip = peers.every((o) => o.shipping != null);
   const basis = (o: Offer) => (allShip ? o.total! : o.price!);
@@ -116,7 +156,7 @@ function judge(rows: ListingRow[], history: DayPoint[], opts: { includeUsed?: bo
   for (const o of peers) storeLow.set(o.retailer.id, Math.min(storeLow.get(o.retailer.id) ?? Infinity, basis(o)));
 
   for (const o of offers) if (o.price != null && o.freshness === "current")
-    o.claim = verifyClaim({ price: o.price, listPrice: o.listPrice, history: historyStats(history, o.price), otherPrices: peers.filter((p) => p.retailer.id !== o.retailer.id).map((p) => p.price!), money });
+    o.claim = verifyClaim({ price: o.price, listPrice: o.listPrice, history: historyStats(history, o.price), otherPrices: peers.filter((p) => p.retailer.id !== o.retailer.id).map((p) => p.price!), regular, money });
 
   const stats = historyStats(history, best?.price ?? null);
   let score: GhostScore = { status: "insufficient", missing: ["No current price for this exact product"] };
@@ -128,15 +168,18 @@ function judge(rows: ListingRow[], history: DayPoint[], opts: { includeUsed?: bo
     const input: ScoreInput = {
       price: basis(best), itemPrice: best.price!, shippingKnown: best.shipping != null,
       otherOffers: comparable(best.condition) ? [...storeLow].filter(([id]) => id !== best.retailer.id).map(([, v]) => v) : [],
-      history: comparable(best.condition) ? stats : null, claim: best.claim, inStock: best.availability !== "out_of_stock", condition: best.condition,
+      regular: comparable(best.condition) ? regular : null, history: comparable(best.condition) ? stats : null, claim: best.claim,
+      trust: best.seller.checked ? best.seller.score : null, inStock: best.availability !== "out_of_stock", condition: best.condition,
     };
     score = ghostScore(input);
     verdict = explain(score, input, money);
   }
   offers.sort((a, b) =>
-    Number(b.id === best?.id) - Number(a.id === best?.id) || Number(buyable(b)) - Number(buyable(a)) ||
-    Number(b.matchType === "exact") - Number(a.matchType === "exact") || Number(comparable(b.condition)) - Number(comparable(a.condition)) || (a.total ?? 9e15) - (b.total ?? 9e15));
-  return { offers, best, cheapest, score, verdict, stats, split, marketMedian: !split && storeLow.size >= 3 ? median([...storeLow.values()]) : null, stores: new Set(pool.map((o) => o.retailer.id)).size, currency };
+    Number(b.id === best?.id) - Number(a.id === best?.id) || Number(buyable(b)) - Number(buyable(a)) || Number(!!a.suspicious || risky(a)) - Number(!!b.suspicious || risky(b)) ||
+    Number(b.matchType === "exact") - Number(a.matchType === "exact") || Number(comparable(b.condition)) - Number(comparable(a.condition)) || Number(home(b)) - Number(home(a)) || (a.total ?? 9e15) - (b.total ?? 9e15));
+  const marketMedian = !split && storeLow.size >= 3 ? median([...storeLow.values()]) : null;
+  const usual: Usual | null = !best || split ? null : regular && regular.price > best.price! * 1.02 ? { price: regular.price, kind: "regular" } : marketMedian && marketMedian > best.price! * 1.02 ? { price: marketMedian, kind: "typical" } : null;
+  return { offers, best, cheapest, score, verdict, stats, split, marketMedian, regular, usual, passedOver, stores: storeLow.size, currency };
 }
 
 /* ───────────── Refreshing ───────────── */
@@ -199,13 +242,13 @@ export function describe(e: unknown): string {
 }
 
 /* ───────────── Product page ───────────── */
-export async function getProduct(id: string, market: Market, opts: { variantId?: string; includeUsed?: boolean; refresh?: boolean } = {}): Promise<ProductView | null> {
+export async function getProduct(id: string, market: Market, opts: { variantId?: string; includeUsed?: boolean; refresh?: boolean; region?: string } = {}): Promise<ProductView | null> {
   const [p] = await db.select().from(t.products).where(eq(t.products.id, id));
   if (!p) return null;
   const refreshError = opts.refresh === false ? null : await refreshProducts([id], market, opts.variantId ? [opts.variantId] : []);
   const [fresh] = refreshError ? [p] : await db.select().from(t.products).where(eq(t.products.id, id));
   const variants = await db.select().from(t.productVariants).where(eq(t.productVariants.productId, id));
-  const rows = await loadListings({ productIds: [id] }, market);
+  const rows = await loadListings({ productIds: [id] }, market, opts.region);
   const by = Map.groupBy(rows, (r) => r.variantId);
   const live = variants.map((v) => {
     const j = judge(by.get(v.id) ?? [], [], opts);
@@ -220,18 +263,18 @@ export async function getProduct(id: string, market: Market, opts: { variantId?:
     id, title: fresh.title, brand: fresh.brand, model: fresh.model, category: fresh.category, description: fresh.description, imageUrl: (chosen.v.options.length && j.best?.imageUrl) || fresh.imageUrl, specs: fresh.specs, features: fresh.features,
     rating: fresh.ratingValue && fresh.ratingCount ? { value: fresh.ratingValue, count: fresh.ratingCount } : null,
     variants: live.filter((x) => x.stores > 0 || x.v.id === chosen.v.id || (x.v.options.length > 0 && sources.some((s) => sourceById(s.s)?.detail))).map((x) => ({ id: x.v.id, label: x.v.label, options: x.v.options, from: x.from, stores: x.stores })).sort((a, b) => a.label.localeCompare(b.label, "en", { numeric: true })),
-    variant: { id: chosen.v.id, label: chosen.v.label, options: chosen.v.options, offers: j.offers, best: j.best, cheapest: j.cheapest, score: j.score, verdict: j.verdict, history, stats: j.stats, marketMedian: j.marketMedian, split: j.split },
+    variant: { id: chosen.v.id, label: chosen.v.label, options: chosen.v.options, offers: j.offers, best: j.best, cheapest: j.cheapest, score: j.score, verdict: j.verdict, history, stats: j.stats, marketMedian: j.marketMedian, split: j.split, usual: j.usual, regular: j.regular, passedOver: j.passedOver },
     currency: MARKETS[market].currency, historyAllowed: sources.some((s) => policy(s.s).history), refreshError, aiAllowed: sources.every((s) => policy(s.s).ai),
   };
 }
 
 /* ───────────── Cards ───────────── */
-export async function getCards(productIds: string[], market: Market, opts: { query?: string; includeUsed?: boolean; condition?: Condition; variantIds?: string[] } = {}): Promise<ProductCard[]> {
+export async function getCards(productIds: string[], market: Market, opts: { query?: string; includeUsed?: boolean; condition?: Condition; variantIds?: string[]; region?: string } = {}): Promise<ProductCard[]> {
   if (!productIds.length) return [];
   const [ps, vs, ls] = await Promise.all([
     db.select().from(t.products).where(inArray(t.products.id, productIds)),
     db.select().from(t.productVariants).where(inArray(t.productVariants.productId, productIds)),
-    loadListings({ productIds }, market),
+    loadListings({ productIds }, market, opts.region),
   ]);
   const byVariant = Map.groupBy(ls, (l) => l.variantId);
   const byProduct = Map.groupBy(vs, (v) => v.productId);
@@ -262,7 +305,7 @@ export async function getCards(productIds: string[], market: Market, opts: { que
       stores: j.stores, retailer: j.best?.retailer.name ?? null, condition: j.best?.condition ?? null, verifiedAt: j.best?.verifiedAt ?? null, inStock: !!j.best,
       score: j.score, verdict: j.verdict, claim: j.best?.claim ?? null, marketMedian: j.marketMedian, split: !!j.split, value: null,
       relation: opts.query ? relateToQuery(opts.query, `${p.title} ${p.brand ?? ""} ${v.label === "Standard" ? "" : v.label}`).relation : "exact", usedFrom: j.best ? null : j.cheapest?.price ?? null, specs: p.specs, features: p.features,
-      aiAllowed: rows.every((r) => policy(r.source).ai),
+      aiAllowed: rows.every((r) => policy(r.source).ai), best: j.best, usual: j.usual, regular: j.regular, lowestSeen: j.stats && j.stats.days >= 14 ? j.stats.low : null, offers: j.offers,
     };
   });
   const mid = median(cards.filter((c) => c.price && c.relation !== "accessory").map((c) => c.price!));
@@ -392,18 +435,6 @@ async function localFeedMatches(terms: string, market: Market) {
     .innerJoin(t.listings, eq(t.listings.variantId, t.productVariants.id))
     .where(and(like(t.listings.source, "feed:%"), eq(t.listings.market, market), sql`to_tsvector('simple', ${t.products.title} || ' ' || coalesce(${t.products.brand}, '') || ' ' || coalesce(${t.products.model}, '')) @@ to_tsquery('simple', ${q.map((w) => `${w}:*`).join(" & ")})`)).limit(20);
   return rows.map((r) => r.id);
-}
-
-/* ───────────── Deals ───────────── */
-export type DealsResult = { cards: ProductCard[]; scanned: number; stores: number; problem: string | null };
-export async function findDeals(market: Market, queries: string[], limit = 24): Promise<DealsResult> {
-  const results = await mapLimit(queries, 4, (q) => search({ q, market }));
-  const all = [...new Map(results.flatMap((r) => r.cards).map((c) => [c.id, c])).values()];
-  const cards = all.filter((c) => c.score.status === "scored" && c.score.score >= 60 && !c.score.tooLow && c.claim?.verdict !== "inflated" && c.price)
-    .sort((a, b) => (b.score.status === "scored" ? b.score.score : 0) - (a.score.status === "scored" ? a.score.score : 0)).slice(0, limit)
-    .map((c) => ({ ...c, relation: "exact" as const })); // browsing, so there is no "exact item" to differ from
-  const failed = results.flatMap((r) => r.asked).filter((a) => !a.ok);
-  return { cards, scanned: all.length, stores: new Set(all.map((c) => c.retailer).filter(Boolean)).size, problem: all.length === 0 ? failed[0]?.message ?? (liveSources().length ? null : "No price source is connected yet.") : null };
 }
 
 export async function trendingProductIds(limit = 8): Promise<string[]> {

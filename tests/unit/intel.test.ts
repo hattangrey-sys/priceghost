@@ -8,7 +8,7 @@ import { formatMoney } from "@/lib/money";
 
 const money = (n: number) => formatMoney(n, "CAD");
 const days = (prices: number[], end = "2026-12-20"): DayPoint[] => prices.map((price, i) => ({ day: new Date(Date.parse(end) - (prices.length - 1 - i) * 864e5).toISOString().slice(0, 10), price, retailers: 2 }));
-const base: ScoreInput = { price: 10000, itemPrice: 10000, shippingKnown: true, otherOffers: [], history: null, claim: null, inStock: true, condition: "new" };
+const base: ScoreInput = { price: 10000, itemPrice: 10000, shippingKnown: true, otherOffers: [], regular: null, history: null, claim: null, trust: 80, inStock: true, condition: "new" };
 
 describe("Ghost Score", () => {
   it("refuses to score without evidence", () => {
@@ -16,13 +16,28 @@ describe("Ghost Score", () => {
     expect(ghostScore({ ...base, otherOffers: [12000] }).status).toBe("insufficient");
     expect(ghostScore({ ...base, history: historyStats(days([1, 2, 3].map(() => 12000)), 10000) }).status).toBe("insufficient");
   });
-  it("never says exceptional from today's market alone", () => {
-    const s = ghostScore({ ...base, otherOffers: [14000, 14500, 15000, 15500] });
-    expect(s).toMatchObject({ status: "scored", score: 79, classification: "Great Deal" });
+  it("stops at good with only today's other stores to go on", () => {
+    expect(ghostScore({ ...base, otherOffers: [14000, 14500, 15000, 15500] })).toMatchObject({ status: "scored", score: 73, classification: "Good Deal" });
+  });
+  it("wants other stores to agree before calling anything cheaper than them", () => {
+    expect(ghostScore({ ...base, otherOffers: [11000, 14000, 19000] })).toMatchObject({ score: 59, classification: "Fair Price" });
+  });
+  it("counts a regular price that several stores state and some still charge", () => {
+    const i: ScoreInput = { ...base, price: 7000, itemPrice: 7000, otherOffers: [10000, 10000, 9000], regular: { price: 10000, listedBy: 4, chargedBy: 2 } }, s = ghostScore(i);
+    expect(s).toMatchObject({ classification: "Exceptional Deal", confidence: "high" });
+    expect(explain(s, i, money)).toMatch(/4 stores give \$100.00 as the regular price, and 2 still charge it/);
+    // One store still charging it isn't enough for the top word.
+    expect(ghostScore({ ...i, regular: { price: 10000, listedBy: 4, chargedBy: 1 } })).toMatchObject({ classification: "Excellent Deal" });
+  });
+  it("lets a weak seller hold a great price down", () => {
+    const i: ScoreInput = { ...base, price: 7000, itemPrice: 7000, otherOffers: [10000, 10000, 9000], regular: { price: 10000, listedBy: 4, chargedBy: 2 } };
+    expect(ghostScore({ ...i, trust: 45 })).toMatchObject({ score: 59, classification: "Fair Price" });
+    expect(ghostScore({ ...i, trust: null })).toMatchObject({ score: 79 });
+    expect(ghostScore({ ...i, trust: 100 })).toEqual(ghostScore({ ...i, trust: 80 })); // and never lifts it
   });
   it("holds back when one store is far below the rest", () => {
     const i = { ...base, otherOffers: [20000, 21000, 22000, 23000] }, s = ghostScore(i);
-    expect(s).toMatchObject({ score: 69, classification: "Good Deal", tooLow: true });
+    expect(s).toMatchObject({ score: 50, classification: "Suspicious Discount", tooLow: true });
     expect(explain(s, i, money)).toMatch(/check the condition/);
     // Its own history has been this low before, so the price is believable.
     const h = historyStats(days([...Array(40).fill(20000), ...Array(5).fill(9900), ...Array(30).fill(20000)]), 10000);
@@ -32,7 +47,7 @@ describe("Ghost Score", () => {
     const h = historyStats(days(Array(70).fill(15000)), 10000);
     expect(ghostScore({ ...base, otherOffers: [14000, 14500, 15000], history: h })).toMatchObject({ classification: "Exceptional Deal", confidence: "high" });
     const short = historyStats(days(Array(30).fill(15000)), 10000);
-    expect(ghostScore({ ...base, otherOffers: [14000, 14500, 15000], history: short })).toMatchObject({ classification: "Great Deal" });
+    expect(ghostScore({ ...base, otherOffers: [14000, 14500, 15000], history: short })).toMatchObject({ classification: "Excellent Deal" });
   });
   it("calls a level price fair and a high price overpriced", () => {
     expect(ghostScore({ ...base, otherOffers: [10000, 10000, 10100] })).toMatchObject({ classification: "Fair Price" });
@@ -41,7 +56,7 @@ describe("Ghost Score", () => {
   it("suggests waiting only after repeated real dips", () => {
     const wave = days(Array.from({ length: 60 }, (_, i) => (i % 20 < 6 ? 7500 : 10000)));
     const s = ghostScore({ ...base, otherOffers: [10000, 10100], history: historyStats(wave, 10000) });
-    expect(s).toMatchObject({ classification: "Wait for a Better Price" });
+    expect(s).toMatchObject({ classification: "Fair Price", wait: true });
     expect(explain(s, { ...base, otherOffers: [10000, 10100], history: historyStats(wave, 10000) }, money)).toContain("a pattern, not a promise");
   });
   it("moves the right way as price falls", () => {
@@ -51,7 +66,7 @@ describe("Ghost Score", () => {
   });
   it("has no way to receive affiliate information", () => {
     // Adding such a field to ScoreInput makes this line fail to compile.
-    type Leak = Extract<keyof ScoreInput, `${string}ffiliate${string}` | `${string}ommission${string}` | "retailer">;
+    type Leak = Extract<keyof ScoreInput, `${string}ffiliate${string}` | `${string}ommission${string}` | "retailer" | "source">;
     const none: [Leak] extends [never] ? true : false = true;
     expect(none).toBe(true);
   });

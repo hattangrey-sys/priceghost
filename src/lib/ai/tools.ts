@@ -4,9 +4,12 @@ import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema as t } from "@/db";
 import { getCards, getProduct, search, type ProductCard } from "../catalog/service";
+import { loadCoupons } from "../coupons/service";
+import { LEVEL_LABEL } from "../coupons/level";
 import { rankAlternatives } from "../intel/compare";
 import { formatMoney } from "../money";
 import type { Market } from "../sources/types";
+import { RISK_LABEL } from "../trust/assess";
 
 export type ToolContext = { market: Market; userId: string; includeUsed: boolean; seen: Map<string, ProductCard>; log: string[]; status: (s: string) => void };
 
@@ -15,10 +18,11 @@ function brief(c: ProductCard) {
   return {
     product_id: c.id, title: c.title, variant: c.variantLabel, brand: c.brand,
     current_price: m(c.price) ?? "no current price", sold_by: c.retailer, shipping: c.shipping == null ? "not published" : c.shipping === 0 ? "free" : m(c.shipping),
-    condition: c.condition, stores_checked: c.stores, typical_price_across_stores: m(c.marketMedian),
-    saving_vs_typical: c.marketMedian && c.price && c.marketMedian > c.price ? m(c.marketMedian - c.price) : null,
+    condition: c.condition, stores_checked: c.stores, normal_price: c.usual ? { price: m(c.usual.price), basis: c.usual.kind === "regular" ? "several stores state it and at least one still charges it" : "middle of what stores ask today" } : "not known",
+    seller: c.best ? { trust_score: c.best.seller.score, label: RISK_LABEL[c.best.seller.risk], ships_from_home_country: c.best.seller.origin === "domestic" ? true : c.best.seller.origin === "international" ? false : "unknown", confirmed_in_store_cart: !!c.best.cart } : null,
+    saving_vs_normal: c.usual && c.price && c.usual.price > c.price ? m(c.usual.price - c.price) : null,
     rating: c.rating ? `${c.rating.value.toFixed(1)}/5 from ${c.rating.count} reviews` : "no ratings",
-    ghost_score: c.score.status === "scored" ? { score: c.score.score, verdict: c.score.classification, confidence: c.score.confidence, unknowns: c.score.missing } : { verdict: "not enough evidence", unknowns: c.score.missing },
+    ghost_score: c.score.status === "scored" ? { score: c.score.score, verdict: c.score.classification, confidence: c.score.confidence, often_drops_lower: c.score.wait, unknowns: c.score.missing } : { verdict: "unverified, not enough evidence", unknowns: c.score.missing },
     match_to_request: c.relation, specs_as_listed: c.specs.slice(0, 14), features_as_listed: c.features.slice(0, 5),
   };
 }
@@ -54,9 +58,11 @@ export function assistantTools(ctx: ToolContext) {
         if (!p || !p.aiAllowed) return give({ error: "Not available" });
         keep(await getCards([p.id], ctx.market));
         const m = (n: number | null) => (n == null ? null : formatMoney(n, p.currency));
+        const names = new Map(p.variant.offers.map((o) => [o.retailer.id, o.retailer.name])), codes = (await loadCoupons([...names.keys()], ctx.market, { variantId: p.variant.id })).filter((c) => c.level !== 5);
         return give({
+          store_offers: codes.length ? codes.slice(0, 12).map((c) => ({ store: names.get(c.retailerId), code: c.code, offer: c.title, status: LEVEL_LABEL[c.level], status_reason: c.note, worked_on_this_product: !!c.tested, limits: c.restrictions.map((r) => r.text), ends: c.endsAt })) : "None known. Do not suggest any code.",
           product_id: p.id, title: p.title, variant: p.variant.label, verdict: p.variant.verdict, score: p.variant.score,
-          offers: p.variant.offers.filter((o) => o.freshness === "current").slice(0, 10).map((o) => ({ store: o.retailer.name, price: m(o.price), shipping: o.shipping == null ? "not published" : m(o.shipping), condition: o.condition, availability: o.availability, match: o.matchType, claimed_regular_price: m(o.listPrice), discount_check: o.claim?.reason ?? null })),
+          offers: p.variant.offers.filter((o) => o.freshness === "current").slice(0, 10).map((o) => ({ store: o.retailer.name, price: m(o.price), shipping: o.shipping == null ? "not published" : m(o.shipping), condition: o.condition, availability: o.availability, match: o.matchType, claimed_regular_price: m(o.listPrice), discount_check: o.claim?.reason ?? null, seller: RISK_LABEL[o.seller.risk], left_out_as_suspicious: !!o.suspicious })),
           history: p.variant.stats ? { days_observed: p.variant.stats.days, from: p.variant.stats.firstDay, low: m(p.variant.stats.low), high: m(p.variant.stats.high), average: m(p.variant.stats.average) } : "No price history. Do not describe past prices.",
           other_variants: p.variants.slice(0, 12).map((v) => ({ label: v.label, from: m(v.from) })), specs_as_listed: p.specs, features_as_listed: p.features, problem: p.refreshError,
         });

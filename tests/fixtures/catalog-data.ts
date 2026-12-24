@@ -2,9 +2,22 @@
 export type FxVariant = { opts?: Record<string, string>; barcode?: string; offers: { shop: number; price: number; list?: number; stock?: boolean; cond?: string }[] };
 export type FxProduct = { id: string; title: string; brand: string; cat: string; glyph: string; hue: number; rating?: [number, number]; specs: Record<string, string>; features?: string[]; description: string; variants: FxVariant[] };
 
-export const SHOPS = [
-  { name: "Maple & Main", domain: "mapleandmain.example" }, { name: "Northbound Audio", domain: "northboundaudio.example" }, { name: "Harbour Electronics", domain: "harbourelectronics.example" },
-  { name: "Prairie Supply Co.", domain: "prairiesupply.example" }, { name: "Foxglove Home", domain: "foxglovehome.example" }, { name: "Laurier Outfitters", domain: "laurieroutfitters.example" }, { name: "Tidewater Tech", domain: "tidewatertech.example" },
+/** How each invented shop behaves when its own cart and assistant are asked. */
+export type FxCode = { percent?: number; off?: number; ship?: true; min?: number; notOnSale?: true; stacks?: true; refuse?: "expired" | "invalid" | "user_ineligible" };
+export type FxShop = { name: string; domain: string; abroad?: true; since?: string | null; policies?: string[]; stores?: [string, string][]; ship?: { fee: number; freeOver?: number }; codes?: Record<string, FxCode>; answer?: string };
+export const SHOPS: FxShop[] = [
+  { name: "Maple & Main", domain: "mapleandmain.example", stores: [["CA", "Ottawa"], ["CA", "Halifax"]], ship: { fee: 995, freeOver: 5000 }, codes: { MAPLE10: { percent: 10, stacks: true }, THANKS5: { off: 500, stacks: true } },
+    answer: "Here are the current offers:\n\n- Free shipping on orders over $50 within Canada.\n- MAPLE10: 10% off your order. This code can be combined with other offers.\n- THANKS5: $5 off your order. This code can be combined with other offers." },
+  { name: "Northbound Audio", domain: "northboundaudio.example", stores: [["CA", "Winnipeg"]], ship: { fee: 0 }, codes: { SOUND15: { percent: 15, notOnSale: true }, NORTH20: { off: 2000 } },
+    answer: "- SOUND15: 15% off regular-priced items. It can't be combined with other codes.\n- NORTH20: $20 off any order. It can't be combined with other codes." },
+  { name: "Harbour Electronics", domain: "harbourelectronics.example", ship: { fee: 1200 }, codes: { WELCOME10: { percent: 10 }, FALL25: { percent: 25, refuse: "expired" }, BULK100: { off: 10000, min: 150000 } },
+    answer: "- WELCOME10: 10% off your first order. New customers only.\n- FALL25: 25% off sitewide.\n- BULK100: $100 off orders of $1,500 or more." },
+  { name: "Prairie Supply Co.", domain: "prairiesupply.example", ship: { fee: 800 }, codes: { USA20: { percent: 20 } }, answer: "- USA20: 20% off, for US customers only.\n- Explore Rewards members earn 5% back in points." },
+  { name: "Foxglove Home", domain: "foxglovehome.example", ship: { fee: 0 }, answer: "The store's information does not list any current discount codes, promotions or free shipping offers." },
+  { name: "Laurier Outfitters", domain: "laurieroutfitters.example", stores: [["CA", "Montreal"]], ship: { fee: 700 } }, { name: "Tidewater Tech", domain: "tidewatertech.example", ship: { fee: 0 } },
+  // Nothing to show who this is, and it sells everything for a third of the going price.
+  { name: "Bargain Burrow", domain: "bargainburrow.example", abroad: true, since: "2026-10-20", policies: [], stores: [], ship: { fee: 0 } },
+  { name: "Liberty Gadgets", domain: "libertygadgets.example", abroad: true, stores: [["US", "Boston"]], ship: { fee: 4500 } },
 ];
 const o = (shop: number, price: number, extra: object = {}) => ({ shop, price, ...extra });
 
@@ -42,4 +55,9 @@ export const PRODUCTS: FxProduct[] = [
   { id: "ph1", title: "Aster 9 Pro Smartphone Unlocked", brand: "Aster", cat: "Electronics > Phones", glyph: "phone", hue: 230, rating: [4.5, 2600], description: "Unlocked phone with a bright screen.", specs: { "Screen size": "6.3 in", "Battery life": "24 hours" }, variants: [{ opts: { Storage: "256GB", Color: "Graphite" }, offers: [o(2, 139999), o(6, 144999), o(0, 149999)] }, { opts: { Storage: "512GB", Color: "Graphite" }, offers: [o(2, 164999), o(6, 169999)] }] },
   { id: "ph2", title: "Aster 9 Smartphone Unlocked", brand: "Aster", cat: "Electronics > Phones", glyph: "phone", hue: 160, rating: [4.4, 1900], description: "The standard model.", specs: { "Screen size": "6.1 in", "Battery life": "20 hours" }, variants: [{ opts: { Storage: "256GB", Color: "Mint" }, offers: [o(2, 99999), o(6, 104999), o(0, 109999)] }] },
   { id: "solo", title: "Tuckwell Hand-Stitched Watch Roll", brand: "Tuckwell", cat: "Accessories", glyph: "box", hue: 25, description: "Made in small batches.", specs: {}, variants: [{ offers: [o(0, 8900)] }] },
+  // Four shops give the same regular price, two still charge it, so the sale is real.
+  { id: "sp1", title: "Quillon Orbit Soundbar SB-440", brand: "Quillon", cat: "Electronics > Audio > Soundbars", glyph: "box", hue: 205, rating: [4.6, 820], description: "A slim soundbar.", specs: { Channels: "3.1" }, variants: [{ offers: [o(1, 27999, { list: 39999 }), o(0, 39999), o(2, 39999), o(4, 34999, { list: 39999 }), o(8, 25999)] }] },
+  { id: "sp2", title: "Quillon Orbit Soundbar SB-220", brand: "Quillon", cat: "Electronics > Audio > Soundbars", glyph: "box", hue: 215, rating: [4.2, 310], description: "A small soundbar.", specs: { Channels: "2.1" }, variants: [{ offers: [o(7, 5999), o(0, 19999), o(2, 20499), o(4, 19999), o(6, 20999)] }] },
+  { id: "sp3", title: "Quillon Deck Turntable TT-9", brand: "Quillon", cat: "Electronics > Audio > Turntables", glyph: "box", hue: 225, rating: [4.4, 150], description: "A belt-drive turntable.", specs: { Drive: "Belt" }, variants: [{ offers: [o(7, 7999), o(0, 29999), o(2, 30499), o(4, 29999), o(6, 30999)] }] },
+  { id: "sp4", title: "Quillon Deck Turntable Preamp PA-3", brand: "Quillon", cat: "Electronics > Audio > Amplifiers", glyph: "box", hue: 235, rating: [4.3, 60], description: "A phono preamp.", specs: {}, variants: [{ offers: [o(7, 3999), o(0, 14999), o(2, 15499), o(4, 14999), o(6, 15999)] }] },
 ];
