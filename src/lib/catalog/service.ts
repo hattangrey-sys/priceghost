@@ -188,7 +188,9 @@ function judge(rows: ListingRow[], history: DayPoint[], opts: { includeUsed?: bo
     Number(b.id === best?.id) - Number(a.id === best?.id) || Number(buyable(b)) - Number(buyable(a)) || Number(!!a.suspicious || risky(a)) - Number(!!b.suspicious || risky(b)) ||
     Number(b.matchType === "exact") - Number(a.matchType === "exact") || Number(comparable(b.condition)) - Number(comparable(a.condition)) || Number(home(b)) - Number(home(a)) || (a.total ?? 9e15) - (b.total ?? 9e15));
   const marketMedian = !split && storeLow.size >= 3 ? median([...storeLow.values()]) : null;
-  const usual: Usual | null = !best || split ? null : regular && regular.price > best.price! * 1.02 ? { price: regular.price, kind: "regular" } : marketMedian && marketMedian > best.price! * 1.02 ? { price: marketMedian, kind: "typical" } : null;
+  // When most stores have already come down, the saving that counts is against what they ask today, not the old price.
+  const comeDown = regular && marketMedian && marketMedian < regular.price * 0.9 && best && marketMedian > best.price! * 1.02;
+  const usual: Usual | null = !best || split ? null : regular && !comeDown && regular.price > best.price! * 1.02 ? { price: regular.price, kind: "regular" } : marketMedian && marketMedian > best.price! * 1.02 ? { price: marketMedian, kind: "typical" } : null;
   return { offers, best, cheapest, score, verdict, stats, split, marketMedian, regular, usual, passedOver, stores: storeLow.size, isLowest: !!best && [...storeLow.values()].every((n) => n >= basis(best)), currency };
 }
 

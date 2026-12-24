@@ -6,7 +6,7 @@ Everything except Ghost History and the AI model has been run with live Shopify 
 
 - **Purpose.** One number, 0 to 100, for how good a price is to pay today.
 - **On screen.** A ruler with the ghost at the score, a verdict in words, and "How we got this".
-- **Logic.** Other stores 45, own history 45, discount claim 10. A missing part is left out and lowers confidence. 20% under the reference scores 100, level scores 50. Without history the score is capped at 79. "Exceptional" needs 60 days of history. It needs at least three stores or two weeks of history. With neither, there's no score. A price under 65% of what the other stores ask, with no history to back it, is capped at 69 and carries a warning.
+- **Logic.** Compared with a proven regular price, the other stores and its own history, 45 each. Beside a proven regular price, the other stores count for 15. A missing part is left out and lowers confidence. Level with the reference scores 45, and each 1% under adds 1.5. Going only by other stores, the score stops at 73. Good starts at 60, Excellent at 74, Exceptional at 88. It needs at least three stores or two weeks of history. With neither, there's no score. A price under 65% of what the others ask, with nothing to back it, stops at 50 and is called a Suspicious Discount.
 - **Backend.** `src/lib/intel/score.ts`, a pure function.
 - **Real data.** Current offers for the exact variant. History where permitted.
 - **Tests.** Boundaries, missing data, stale prices, single stores, and that commission isn't an input.

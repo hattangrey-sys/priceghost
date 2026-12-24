@@ -54,7 +54,8 @@ let topicNames: [string, Topic][] | undefined;
 export function findTopic(words: string): Topic | null {
   load();
   const said = phrase(words);
-  if (!said) return null;
+  // Alone, "chain" is filed under hardware, while people who type it mean jewellery, a bike or a saw.
+  if (!said || /\bchains?$/.test(said) && !/\b(tire|snow|bike|bicycle|saw|motorcycle)\b/.test(said)) return null;
   const ends = (name: string) => said === name || said.endsWith(` ${name}`);
   topicNames ??= TOPICS.filter((x) => !BRANDS.test(x.label)).flatMap((x) => [...new Set([...(VAGUE.test(x.label) ? [] : [phrase(x.label)]), ...(x.id ? [phrase(x.query)] : [])])].map((n) => [n, x] as [string, Topic]));
   const own = topicNames.filter(([n]) => ends(n)).sort((a, b) => b[0].length - a[0].length || Number(!!b[1].id) - Number(!!a[1].id))[0];

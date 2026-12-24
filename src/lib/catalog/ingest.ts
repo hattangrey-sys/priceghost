@@ -33,7 +33,7 @@ export async function ingest(source: string, market: Market, list: SourceProduct
   if (!list.length) return [];
   const filed = new Map((await db.select({ id: t.productSources.externalId, categoryId: t.products.categoryId }).from(t.productSources).innerJoin(t.products, eq(t.products.id, t.productSources.productId))
     .where(and(eq(t.productSources.source, source), inArray(t.productSources.externalId, list.map((p) => p.externalId))))).map((r) => [r.id, r.categoryId]));
-  const least = (p: SourceProduct) => Math.max(makerFloor(p.title, filed.get(p.externalId)), floorPrice(filed.get(p.externalId)), floorPrice(shelf?.categoryId));
+  const least = (p: SourceProduct) => Math.max(floorPrice(filed.get(p.externalId)), floorPrice(shelf?.categoryId));
   const usable = list
     .map((p) => ({ ...p, offers: p.offers.filter((o) => o.currency === currency && !placeholder(o.price) && o.price >= least(p)) }))
     .filter((p) => p.offers.length > 0);
@@ -141,6 +141,10 @@ async function saveProduct(tx: Tx, source: string, market: Market, p: SourceProd
       matchType: ex("match_type"), matchConfidence: ex("match_confidence"), verifiedAt: ex("verified_at"),
     },
   });
+
+  // A new "Rolex" at $300 is stored so the shop can be remembered for it. It's never shown (see loadListings).
+  const floor = makerFloor(p.title, shelf?.categoryId), copied = source === "ebay" ? [] : [...new Set([...values.values()].filter((v) => v.price != null && v.price < floor && v.condition !== "used" && v.condition !== "refurbished").map((v) => v.retailerId))];
+  if (copied.length) await tx.insert(t.retailerFlags).values(copied.map((r) => ({ retailerId: r, productId: productId! }))).onConflictDoUpdate({ target: [t.retailerFlags.retailerId, t.retailerFlags.productId], set: { seenAt: now } });
 
   const idents = new Map<string, { type: string; value: string; variantId: string }>();
   for (const [key, os] of groups) for (const o of os) for (const i of o.identifiers) {

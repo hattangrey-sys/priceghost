@@ -42,11 +42,24 @@ Shared price reports and search traffic matter most early, so the web goes first
 
 ## How a search works
 
-1. `parseQuery` pulls the budget, sort and condition out of the sentence.
+1. `parseQuery` pulls the budget, size, colour, condition, sort and any quoted price out of the sentence. `findTopic` works out the kind of product.
 2. Each source is asked at the same time. A failure is reported on the page.
 3. `ingest` groups offers into products and variants. Barcodes join products across sources, unless the titles disagree about model, size or version.
+   Prices that can't be real are dropped here (`floor.ts`, `trust/makers.ts`).
 4. `relateToQuery` labels each result as exact, similar or an accessory. Only exact matches affect a verdict.
-5. The score, discount check and explanation are worked out from current offers.
+5. `measured` drops results whose stated voltage, size or volume contradicts the search. Parts are never called a confirmed fit.
+6. The score, discount check and explanation are worked out from current offers.
+
+## How deals are found
+
+1. `scanNext` takes the kinds of product looked at longest ago, up to 80 a run. It runs daily, and one at a time as people visit.
+2. `judgeCard` applies the rules in [DEAL_AUDIT.md](DEAL_AUDIT.md) and counts why the rest failed.
+3. Stores are assessed, then asked for a price in their own cart. The cart is always cancelled, and checkout is never called.
+4. `recheckDeals` looks at saved deals again. Two failures in a row take one down.
+
+## How coupons are checked
+
+Codes come from stores' own answers, connected affiliate networks and shoppers. They're never guessed. Where a store allows it, the code is tried in a cart, which is then cancelled. Only a code that worked on that product counts toward the final price.
 
 ## Layout
 
@@ -55,6 +68,10 @@ Shared price reports and search traffic matter most early, so the web goes first
 | `src/app` | Pages, API routes, server actions |
 | `src/lib/sources` | One adapter per data source, and the policy table |
 | `src/lib/catalog` | Search, matching, storage, product views |
+| `src/lib/deals` | Scanner, rules, cart prices, final price, whole-list pricing, reports |
+| `src/lib/coupons` | Finding, testing, ranking and combining codes |
+| `src/lib/trust` | Retailer Trust Score, where a store is, makers' price floors |
+| `src/data/taxonomy.json` | 14,133 product categories from Shopify's open taxonomy |
 | `src/lib/intel` | Pure functions: score, verify, history, lists, comparison |
 | `src/lib/ai` | Assistant, tools, photo identification, price tracing |
 | `src/db`, `drizzle` | Schema and migrations |
@@ -70,7 +87,7 @@ Shared price reports and search traffic matter most early, so the web goes first
 | `/api/unsubscribe` | GET, POST | Signed link | Turns off alert emails, including one-click |
 | `/api/stripe/checkout`, `/portal` | POST | Signed in | Plus billing |
 | `/api/stripe/webhook` | POST | Stripe signature | Updates the plan |
-| `/api/cron/[job]` | GET, POST | `CRON_SECRET` | `check-watches`, `import-feeds`, `purge` |
+| `/api/cron/[job]` | GET, POST | `CRON_SECRET` | `check-watches`, `check-deals`, `import-feeds`, `purge` |
 | `/api/health` | GET | Public | App and database status |
 | `/go/[id]` | GET | Public | Sends the shopper to the store and counts the click |
 | `/.well-known/ucp-agent.json` | GET | Public | Agent profile for Shopify's catalogue |

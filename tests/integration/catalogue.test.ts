@@ -126,3 +126,16 @@ describe("the assistant without an AI key", () => {
   });
   it("says fit isn't confirmed", async () => { expect(await ask("Find a gaming mouse compatible with my Sur-Ron")).toMatch(/can't confirm it fits your Sur-Ron/); });
 });
+
+describe("a shop selling copies", () => {
+  it("isn't shown for those, and loses trust on everything else it lists", async () => {
+    const { ingest } = await import("@/lib/catalog/ingest"), { getProduct } = await import("@/lib/catalog/service");
+    const shop = { name: "Copy shop", domain: "copyshop.example", links: [] };
+    const item = (id: string, title: string, price: number) => ({ externalId: id, title, brand: null, description: null, imageUrl: null, specs: {}, features: [], rating: null, complete: false,
+      offers: [{ externalId: `${id}-1`, title, url: "https://copyshop.example/x", imageUrl: null, retailer: shop, price, listPrice: null, shipping: null, currency: "CAD", condition: "new", availability: "in_stock", options: [], identifiers: [], deliveryNote: null, sellerRating: null }] });
+    const ids = await ingest("shopify", "CA", [item("c1", "Rolex Submariner Date 41mm", 32000), item("c2", "Moncler Maya Jacket", 27000), item("c3", "Plain canvas belt", 2500)] as unknown as Parameters<typeof ingest>[2]);
+    expect((await getCards(ids, "CA")).map((c) => c.title)).toEqual(["Plain canvas belt"]);
+    const belt = (await getProduct(ids[2], "CA", { refresh: false }))!;
+    expect(belt.variant.offers[0]).toMatchObject({ suspicious: "store" }); expect(["elevated", "counterfeit"]).toContain(belt.variant.offers[0].seller.risk);
+  });
+});

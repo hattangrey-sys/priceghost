@@ -56,7 +56,7 @@ describe("deals", () => {
     expect((await seen()).log.some((l) => l.shop === "bargainburrow.example")).toBe(false);
     const bad = (await getProduct(p.id, "CA", { variantId: p.variant.id }))!.variant.offers.find((o) => o.retailer.name === "Bargain Burrow")!;
     expect(bad.suspicious).toBe("store"); expect(bad.seller.risk).toBe("counterfeit");
-    expect(bad.seller.reasons.some((r) => /far below every other store/.test(r.text))).toBe(true);
+    expect(bad.seller.reasons.some((r) => /far below what they normally sell for/.test(r.text))).toBe(true);
     expect((await findDeals("CA", ["Quillon"])).deals.every((x) => x.card.retailer !== "Bargain Burrow")).toBe(true);
   });
   it("13. says it can't judge a product with too little to go on", async () => {

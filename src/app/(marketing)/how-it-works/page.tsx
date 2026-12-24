@@ -32,13 +32,13 @@ export default function Page() {
       <p>A &ldquo;60% off&rdquo; sticker compares today with a regular price the store chose. We compare that regular price with what other stores state and charge, and with the highest price we&apos;ve recorded. If nobody sells near it, we say it looks inflated. If the evidence is thin, we say we can&apos;t confirm it. That isn&apos;t an accusation, since a store may know something we don&apos;t.</p>
       <p>If a few stores ask far less than most others, we set them aside. If the stores split into two camps and we can&apos;t tell which is right, we give no score.</p>
       <h2>Checking a seller</h2>
-      <p>Everyone starts at {TRUST_RULES.start} out of 100. Walk-in stores, an older web address, a .ca address, published return and shipping pages and good marketplace ratings add points. A brand new address, or several products priced far below everyone else, take them away. The labels are:</p>
+      <p>Everyone starts at {TRUST_RULES.start} out of 100. Walk-in stores, an older web address, a .ca address, published return and shipping pages and good marketplace ratings add points. A brand new address, or several products priced far below what they normally sell for, take them away. The labels are:</p>
       <ul>
         <li><strong>{RISK_LABEL.verified}</strong>: {TRUST_RULES.verified} or more, with something solid behind it such as a real store.</li>
         <li><strong>{RISK_LABEL.established}</strong>: sells through a marketplace with at least 98% positive ratings.</li>
         <li><strong>{RISK_LABEL.incomplete}</strong>: we couldn&apos;t find enough. That isn&apos;t a bad sign by itself.</li>
         <li><strong>{RISK_LABEL.elevated}</strong>: there are warning signs. We say which.</li>
-        <li><strong>{RISK_LABEL.counterfeit}</strong>: several products far below every other store, and nothing to show who the seller is. A low price alone never leads to this, and it isn&apos;t proof.</li>
+        <li><strong>{RISK_LABEL.counterfeit}</strong>: several different products far below what they normally sell for, and nothing to show who the seller is. A low price alone never leads to this, and it isn&apos;t proof.</li>
       </ul>
       <p>Some listings we leave out altogether. A few makers of watches, handbags and perfume never sell below a certain amount, new or used, so a listing under their name at a tiny fraction of it isn&apos;t shown. The same goes for prices that can&apos;t be real, such as $1.90 for a laptop. That isn&apos;t a finding about the shop, because the listing may only be mislabelled.</p>
       <h2 id="coupons">Checking a coupon</h2>

@@ -69,6 +69,7 @@ Never set `FIXTURE_CATALOG_URL` or `DEV_MAILBOX` in production.
 | Job | Free plan | Paid plan, before a public launch | If it stops |
 |---|---|---|---|
 | `/api/cron/check-watches` | Daily | `*/30 * * * *`. It only checks what's due | Alerts stop |
+| `/api/cron/check-deals` | Daily, and a little with each visit | `0 */3 * * *`. Allow it 5 minutes | Deals get old and new kinds aren't looked at |
 | `/api/cron/purge` | Daily, and at most hourly when people visit | `7 * * * *` | Prices are kept longer than sources allow. They still aren't shown |
 | `/api/cron/import-feeds` | Daily | Daily | Feed prices expire after 26 hours |
 

@@ -168,3 +168,9 @@ describe("a price someone was quoted", () => {
   it("isn't suspicious when a checked store asks nearly the same", () => { expect(ghostScore({ ...base, quoted: true })).toMatchObject({ tooLow: false }); expect(ghostScore(base)).toMatchObject({ tooLow: true }); });
   it("still is when it's far under everyone", () => expect(ghostScore({ ...base, price: 9900, itemPrice: 9900, quoted: true })).toMatchObject({ tooLow: true, classification: "Suspicious Discount" }));
 });
+
+describe("a product most stores have marked down", () => {
+  const base = { price: 24000, itemPrice: 24000, shippingKnown: true, otherOffers: [25600, 25600, 25600, 25900, 44800, 44800], history: null, claim: null, trust: 90, inStock: true, condition: "new" as const, regular: { price: 44800, listedBy: 5, chargedBy: 2 } };
+  it("is a good deal, not an exceptional one, when nobody stands out", () => expect(ghostScore(base)).toMatchObject({ classification: "Good Deal" }));
+  it("is better when one store is well under the others", () => expect((ghostScore({ ...base, price: 19900, itemPrice: 19900 }) as { score: number }).score).toBeGreaterThanOrEqual(74));
+});

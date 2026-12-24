@@ -11,6 +11,10 @@ PriceGhost uses only sources that offer data for this kind of use. It doesn't sc
 | **Shopify Global Catalog** | Live CAD prices from Shopify merchants, clustered by product, plus image search | Works without a key at low volume. A free token raises the limit. Needs a public agent profile, which the app serves at `/.well-known/ucp-agent.json` | **Working with live prices** |
 | **eBay Browse API** (EBAY_CA) | New and used listings | Developer keys, plus eBay's production approval. 5,000 calls a day | Built, needs keys |
 | **Affiliate feeds** (Impact, Rakuten, CJ, Awin) | Named retailers such as Best Buy Canada | An approved affiliate account for each retailer | Importer built, needs feeds |
+| **Stores' own carts** (Shopify UCP) | Price, stock, delivery and whether a code works | Nothing. Each store decides whether to answer | **Working live** where a store answers. Only `create_cart`, `cancel_cart`, `ask_business` and `search_locations` are ever called |
+| **Coupon feeds** (Impact, Awin) | Codes that retailers publish to partners | Your own approved publisher accounts | Built, needs accounts. CJ and Rakuten aren't built |
+| **RDAP** | How old a store's web address is | Nothing | **Working live** |
+| **Shopify product taxonomy** | Category names | Nothing. [MIT licence](https://github.com/Shopify/product-taxonomy) | Bundled, pinned to `v2026-08` |
 | **UPCitemdb** | Turns a barcode into a product name. Not used for prices | Free trial tier or a key | Built, not run live. Until it is, scanning a barcode finds nothing in the Shopify catalogue |
 | **Shopper price checks** | A price someone types in | Nothing | Working. Always shown as the shopper's own figure |
 | Amazon Creators API | Amazon.ca prices | Reported to require 10 qualifying sales in 30 days. It replaced [PA-API](https://affiliate-program.amazon.com/creatorsapi/docs/en-us/paapiv5-deprecation) | Later |

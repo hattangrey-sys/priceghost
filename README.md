@@ -4,7 +4,7 @@ Tells you whether a price is good, shows why, and says so when it doesn't know.
 
 Search by name, link, barcode or photo. PriceGhost compares stores, checks whether the discount is believable, and watches the price for you. Built for Canada first.
 
-**Status:** it works with live prices from Shopify stores in Canada. It isn't deployed, and it hasn't been run with real email, push, payments or the real AI model. [TRACKER.md](TRACKER.md) has the details.
+**Status:** it works with live prices from Shopify stores in Canada, across 20 departments. It isn't deployed, and it hasn't been run with real email, push, payments or the real AI model. [TRACKER.md](TRACKER.md) has the details.
 
 ## Run it
 
@@ -59,6 +59,7 @@ Tests need local databases called `priceghost_test` and `priceghost_e2e`, or add
 | [Tracker](TRACKER.md) | What's finished, partial, missing and blocked |
 | [Strategy](docs/STRATEGY.md) | Market, competitors, people, pricing |
 | [Data sources](docs/DATA_SOURCES.md) | Where prices come from and the rules on them |
+| [Deal audit](docs/DEAL_AUDIT.md) | What was wrong with deals and what changed |
 | [Architecture](docs/ARCHITECTURE.md) | Structure, API, security |
 | [Signature features](docs/SIGNATURE_FEATURES.md) | Ghost Score, Verify, History and the rest |
 | [Design](docs/DESIGN.md) | Colour, type, motion |

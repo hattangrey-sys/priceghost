@@ -87,6 +87,7 @@ function DealGrid({ deals, money, eager }: { deals: Deal[]; money: (n: number) =
     const b = d.card.best!, code = d.coupons[0];
     return <ProductCard key={`${d.card.id}${d.card.variantId}`} card={d.card} i={i} eager={eager && i < 4} note={<>
       <p className="font-medium text-accent">{d.percent}% less, saves {money(d.saving)}</p>
+      {d.card.usual?.kind === "typical" && d.card.regular && d.card.regular.price > d.card.usual.price * 1.02 && <p className="text-soft">Regular price {money(d.card.regular.price)}, but most stores have come down</p>}
       {d.card.usual?.kind === "regular" && d.card.marketMedian && d.card.marketMedian < d.card.usual.price * 0.97 && <p className="text-soft">Most stores ask about {money(d.card.marketMedian)} right now</p>}
       <p>{b.cart ? <>Confirmed <Ago iso={b.cart.at} /></> : "Listed price only"}{b.cart && (b.shipping == null ? ", delivery not given" : b.shipping === 0 ? ", free delivery" : `, ${money(b.shipping)} delivery`)}</p>
       <p>{RISK_LABEL[b.seller.risk]}</p>

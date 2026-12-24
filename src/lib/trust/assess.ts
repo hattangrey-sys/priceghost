@@ -49,8 +49,8 @@ export function assessSeller(e: SellerEvidence): Assessment {
     const r = `${e.sellerRating.toFixed(1)}% positive ratings on the marketplace`;
     if (e.sellerRating >= 98) add(30, r); else if (e.sellerRating >= 95) add(12, r); else add(-25, `Only ${r}`);
   }
-  if (e.lowballed >= 2) add(-40, `Listed ${e.lowballed} different products far below every other store in the past 90 days`);
-  else if (e.lowballed === 1) add(-10, "Listed one other product far below every other store recently");
+  if (e.lowballed >= 2) add(-40, `Listed ${e.lowballed} different products far below what they normally sell for in the past 90 days`);
+  else if (e.lowballed === 1) add(-10, "Listed one other product far below what it normally sells for recently");
   if (e.reports >= 3) add(-15, `${e.reports} shoppers reported it recently. We haven't confirmed why`);
 
   const score = Math.min(100, Math.max(0, TRUST_RULES.start + reasons.reduce((s, r) => s + r.points, 0)));

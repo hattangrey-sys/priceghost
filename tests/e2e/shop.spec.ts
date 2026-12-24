@@ -53,7 +53,9 @@ test("the product page ranks stores by cost and switches options", async ({ page
   await expect(rows.first()).toContainText("$329.99");
   await expect(page.getByText(/Good Deal|Fair Price/).first()).toBeVisible();
   await page.getByRole("link", { name: /Sand/ }).click();
-  await expect(rows.first()).toContainText("$399.99");
+  // Harbour lists $399.99 but its cart adds $12 for delivery, so the store with free delivery comes first once both have answered.
+  await expect(rows.filter({ hasText: "Harbour Electronics" })).toContainText("$399.99");
+  await expect(rows.first()).toContainText("$409.99", { timeout: 15_000 });
   await expect(rows.filter({ hasText: "Maple & Main" })).toHaveCount(0);
 });
 
@@ -93,6 +95,9 @@ test("products can be compared side by side", async ({ page }) => {
   await page.getByRole("button", { name: "Compare 2" }).click();
   await page.waitForURL(/\/compare/);
   await expect(page.getByRole("table")).toContainText("Battery life");
+  await expect(page.getByRole("columnheader")).toHaveCount(2);
+  // Opened without a link, it still shows what was picked.
+  await page.goto("/compare"); await page.waitForURL(/\/compare\?ids=/);
   await expect(page.getByRole("columnheader")).toHaveCount(2);
 });
 

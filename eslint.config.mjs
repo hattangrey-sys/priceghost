@@ -11,7 +11,7 @@ const eslintConfig = defineConfig([
     files: ["src/app/(auth)/**", "src/app/(app)/profile/**", "src/app/(app)/settings/**"],
     rules: { "@next/next/no-location-assign-relative-destination": "off" },
   },
-  globalIgnores([
+  globalIgnores(["test-results/**", "playwright-report/**", 
     // Default ignores of eslint-config-next:
     ".next/**",
     "out/**",

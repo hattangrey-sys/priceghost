@@ -51,6 +51,8 @@ export const RULES = {
   minHistoryDays: 7, minHistorySpan: 14, exceptionalNeedsSpan: 60,
   /** Only other stores to go on: a good price, but it may just be the normal one. */
   capMarketOnly: 73,
+  /** How far under the other stores a price must be to rank above Good when they're all on sale. */
+  standsOut: 0.08,
   capDisagree: 59, capNoShipping: 84, capUncheckedSeller: 79, capWeakSeller: 59, weakSeller: 60, capSuspicious: 50,
   /** A price this far under the typical one, with nothing to back it up, is as often a bad listing as a bargain. */
   tooLow: 0.65, tooLowStores: 2,
@@ -93,6 +95,9 @@ export function ghostScore(i: ScoreInput): GhostScore {
     cap(RULES.capMarketOnly, "Whether the other stores are charging the normal price or a marked-up one");
     if (!agreed) cap(RULES.capDisagree, "What it normally costs, because the other stores don't agree");
   }
+  // On sale everywhere is a good time to buy, but no store's price stands out.
+  const market = parts.find((p) => p.key === "market");
+  if (hasRegular && !hasHistory && market && market.saving < RULES.standsOut) cap(RULES.excellent - 1);
   if (!i.shippingKnown) { cap(RULES.capNoShipping); missing.push("Delivery cost, which this store doesn't publish"); }
   if (i.trust == null) { cap(RULES.capUncheckedSeller); missing.push("How reliable the seller is"); }
   else if (i.trust < RULES.weakSeller) cap(RULES.capWeakSeller, "Enough about the seller to recommend it");
