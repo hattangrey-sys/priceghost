@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEPARTMENTS, TOPICS, departmentOf, departmentOfCategory, topicKey } from "@/lib/catalog/departments";
+import { floorPrice } from "@/lib/catalog/floor";
 import { factsFor, unitPrice } from "@/lib/catalog/facts";
 import { conflict, measured } from "@/lib/catalog/match";
 import { parseQuery } from "@/lib/catalog/query";
@@ -43,6 +44,12 @@ describe("searches in plain words", () => {
 describe("what to check before buying", () => {
   const facts = (title: string, category: string, categoryId: string | null = null, more = {}) => Object.fromEntries(factsFor({ title, category, categoryId, ...more })!.list.map((f) => [f.label, f.value]));
   it("reads a laptop's parts", () => expect(facts("ASUS ROG Strix G16 16\" Gaming Laptop, Intel Core i7-14650HX, RTX 4060, 16GB DDR5, 1TB SSD", "electronics", "el-6-6")).toMatchObject({ Processor: "Intel Core i7-14650HX", Graphics: "RTX 4060", Memory: "16GB", Storage: "1TB", Display: '16"' }));
+  it("doesn't take a passing word for a fact", () => {
+    expect(facts("Zero Foam Cleanser (120g)", "beauty", "hb-3-2-9-6", { description: "Ingredients: water, parfum" })).toEqual({ Amount: "120g" });
+    expect(facts("Classic Tee", "fashion", "aa-1-13-8", { description: "Pairs well with denim and leather." }).Material).toBeNull();
+    expect(facts("Classic Tee", "fashion", "aa-1-13-8", { description: "Made from organic cotton in Canada." }).Material).toBe("cotton");
+    expect(facts("Bleu Eau de Parfum 100ml", "beauty", "hb-3-2-8-3")).toMatchObject({ Amount: "100ml", Type: "Eau de Parfum" });
+  });
   it("says when a store left something out", () => expect(facts("Gaming Laptop", "electronics", "el-6-6")).toMatchObject({ Processor: null, Graphics: null, Memory: null }));
   it("uses the chosen size over the title", () => expect(facts("Tecnica Mach1 120 Ski Boots 2025", "winter", "sg-4-17-2-11", { options: [{ name: "Size", label: "27.5" }] })).toMatchObject({ Size: "27.5", Flex: "120", Season: "2025" }));
   it("never says a bike part fits", () => { const f = factsFor({ title: "72V 40Ah battery for Sur-Ron Light Bee X", category: "powersports", categoryId: null })!; expect(f.note).toMatch(/can't confirm/); expect(f.list.find((x) => x.label === "Voltage")!.value).toBe("72V"); });
@@ -67,4 +74,9 @@ describe("versions that must not be merged", () => {
 
 describe("a measurement someone asked for", () => {
   it.each([["72V battery", "AERDU 7S4P Battery Pack, 29.4V 18650", "clash"], ["72V battery", "79Bike 72V 35Ah Battery", "match"], ["72V battery", "Battery for 60V/72V bikes", "match"], ["72V battery", "Chi battery", "unstated"], ["55 inch tv", 'Vantry 43" 4K TV', "clash"], ["15 inch laptop", 'Fennick Note 15.6"', "match"], ["14 inch laptop", 'Fennick 13"', "clash"], ["perfume 100ml", "Eau de Parfum 50 ml", "clash"], ["laptop 16GB", "Laptop 32GB", "unstated"], ["mouse", "Mouse 5V", "unstated"]] as const)("%s / %s is a %s", (q, t, r) => expect(measured(q, t)).toBe(r));
+});
+
+describe("prices that can't be real", () => {
+  it.each([["el-6-11-2", 190], ["el-6-6", 999], ["el-17-4-2", 1000], ["sg-4-4-3-5-3", 5000]])("%s at %i cents", (id, cents) => expect(cents).toBeLessThan(floorPrice(id)));
+  it("leaves cheap kinds of product alone", () => { expect(floorPrice("hb-3-2-9")).toBe(100); expect(floorPrice(null)).toBe(100); expect(floorPrice("el-6-60")).toBe(100); });
 });

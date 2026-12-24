@@ -12,7 +12,7 @@ import { Retry } from "@/components/ui/retry";
 import { EmptyState, Notice, Searching } from "@/components/ui/states";
 import { departmentBySlug, DEPARTMENTS, oldLink } from "@/lib/catalog/departments";
 import { cn } from "@/lib/cn";
-import { MISS } from "@/lib/deals/gate";
+import { missText } from "@/lib/deals/gate";
 import { filterDeals, groupDeals, readDealFilters } from "@/lib/deals/page";
 import type { DealFilters } from "@/lib/deals/filters";
 import { hunt, loadDeals, scanNext, type Deal, type DealsResult, type Shown } from "@/lib/deals/service";
@@ -76,7 +76,7 @@ function Rest({ d, home }: { d: Shown; home: string }) {
   const history = d.deals.some((x) => x.card.lowestSeen != null);
   return (
     <div className="panel p-5 sm:p-6">
-      {d.misses.length ? <ul className="space-y-1.5 text-soft">{d.misses.map(([k, n]) => <li key={k}><span className="tnum inline-block w-9 font-medium text-text">{n}</span>{(home === "Canada" ? MISS[k] : MISS[k].replace("Canada", home))}</li>)}</ul> : <p className="text-soft">Everything we compared passed.</p>}
+      {d.misses.length ? <ul className="space-y-1.5 text-soft">{d.misses.map(([k, n]) => <li key={k}><span className="tnum inline-block min-w-12 font-medium text-text">{n}</span>{missText(k, n).replace("Canada", home)}</li>)}</ul> : <p className="text-soft">Everything we compared passed.</p>}
       <p className="measure mt-4 text-sm text-muted">{d.oldest && <>These counts go back to <Ago iso={d.oldest} />. Deals above were priced again just now.</>}{!history && " There's no \u201clowest price ever\u201d list, because the catalogue these prices come from doesn't let us keep past prices without permission."} Amazon, Walmart, Best Buy, Costco and Canadian Tire don&apos;t share their prices with us, so check them too.</p>
     </div>
   );
@@ -87,6 +87,7 @@ function DealGrid({ deals, money, eager }: { deals: Deal[]; money: (n: number) =
     const b = d.card.best!, code = d.coupons[0];
     return <ProductCard key={`${d.card.id}${d.card.variantId}`} card={d.card} i={i} eager={eager && i < 4} note={<>
       <p className="font-medium text-accent">{d.percent}% less, saves {money(d.saving)}</p>
+      {d.card.usual?.kind === "regular" && d.card.marketMedian && d.card.marketMedian < d.card.usual.price * 0.97 && <p className="text-soft">Most stores ask about {money(d.card.marketMedian)} right now</p>}
       <p>{b.cart ? <>Confirmed <Ago iso={b.cart.at} /></> : "Listed price only"}{b.cart && (b.shipping == null ? ", delivery not given" : b.shipping === 0 ? ", free delivery" : `, ${money(b.shipping)} delivery`)}</p>
       <p>{RISK_LABEL[b.seller.risk]}</p>
       {code && <p className="text-soft">Code {code.code} may take more off</p>}

@@ -30,7 +30,7 @@ export function ProductCard({ card: c, i = 0, paying, eager, note }: { card: Car
           {c.price ? (
             <>
               <p className="pt-3 text-[1.625rem]"><Afterimage size="sm" now={money(c.price)} before={typical ? money(typical) : null} /></p>
-              <p className="mt-2 truncate text-sm text-muted">{c.retailer}{c.stores > 1 && `, lowest of ${c.stores} stores`}{c.condition && c.condition !== "new" && c.condition !== "unknown" && `, ${c.condition}`}</p>
+              <p className="mt-2 truncate text-sm text-muted">{c.retailer}{c.stores > 1 && (c.isLowest ? `, lowest of ${c.stores} stores` : `, ${c.stores} stores compared`)}{c.condition && c.condition !== "new" && c.condition !== "unknown" && `, ${c.condition}`}</p>
               {typical && <p className="text-sm text-muted">{c.usual!.kind === "regular" ? "Regularly" : "Typically"} {money(typical)}</p>}
               {c.unit && <p className="tnum text-sm text-muted">{money(c.unit.price)} {c.unit.per === "each" ? "each" : `per ${c.unit.per}`}</p>}
               {paying && <p className={cn("text-sm font-medium", c.price < paying.minor ? "text-accent" : "text-soft")}>{c.price < paying.minor ? `${money(paying.minor - c.price)} less than your price` : c.price === paying.minor ? "Same as your price" : "Your price is lower"}</p>}

@@ -18,6 +18,8 @@ export type ParsedQuery = {
   head?: string;
   /** They mean one particular product but haven't said which, as in "this exact perfume". */
   unnamed?: boolean;
+  /** The price someone was quoted, in cents: "is this at $299 a good price?" */
+  asking?: number;
   /** What it has to work with. We can't confirm that, so the page has to say so. */
   fits?: string;
 };
@@ -40,6 +42,12 @@ export function parseQuery(input: string): ParsedQuery {
     fn(m);
     s = s.slice(0, m.index!) + " " + s.slice(m.index! + m[0].length);
   };
+  // "Is the Sony WH-1000XM5 at $299 a good price?" is about one product and one price.
+  if (/^\s*(?:is|are|should i|would you|do you think|how good is)\b|\b(?:good|fair|decent|great|reasonable) (?:price|deal|buy)\b|\bworth (?:it|buying|\$)/i.test(s)) {
+    take(new RegExp(String.raw`\b(?:at|for|selling for|priced at|worth|costs?)\s+(?=\$)${NUM}`, "i"), (m) => { out.asking = amount(m[1], m[2]); });
+    s = s.replace(/^\s*(?:is|are|should i (?:buy|get)|would you (?:buy|get)|do you think|how good is)\s+(?:it worth (?:buying|getting)\s+)?(?:(?:the|a|an|this|that|these)\s+)?/i, " ")
+      .replace(/\b(?:an?\s+)?(?:good|fair|decent|great|reasonable) (?:price|deal|buy)\b|\bworth (?:it|buying|getting)\b|\b(?:right now|now or wait|or (?:should i )?wait|today)\b/gi, " ");
+  }
   take(new RegExp(String.raw`\b(?:between|from)\s+${NUM}\s*(?:and|to|-)\s*${NUM}`, "i"), (m) => { out.minPrice = amount(m[1], m[2]); out.maxPrice = amount(m[3], m[4]); });
   take(new RegExp(String.raw`\$(\d[\d,]*)\s*(?:-|to)\s*\$?(\d[\d,]*)`, "i"), (m) => { out.minPrice = amount(m[1]); out.maxPrice = amount(m[2]); });
   take(new RegExp(String.raw`\b(?:under|below|less than|up to|max(?:imum)?|no more than|cheaper than|within|budget(?: of)?)\s+${NUM}`, "i"), (m) => { out.maxPrice = amount(m[1], m[2]); });

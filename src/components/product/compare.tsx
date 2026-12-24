@@ -1,7 +1,7 @@
 "use client";
 import { Check, Plus, X } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { Button } from "../ui/button";
 import { useToast } from "../ui/toast";
@@ -37,6 +37,12 @@ export function CompareToggle({ item, className, label }: { item: Item; classNam
     <button type="button" aria-pressed={on} aria-label={`${on ? "Remove from" : "Add to"} comparison: ${item.title}`} onClick={() => toggle(item)}
       className={cn("grid size-10 place-items-center rounded-control transition-[background-color,opacity,transform] duration-150 active:scale-95", on ? "bg-ink text-accent" : "bg-ink/85 text-text md:pointer-fine:opacity-0 md:pointer-fine:group-hover:opacity-100 md:pointer-fine:focus-visible:opacity-100", className)}>{on ? <Check size={18} /> : <Plus size={18} />}</button>
   );
+}
+/** Someone who opens Compare from a menu has already picked their products, so show those. */
+export function CompareSaved({ children }: { children: ReactNode }) {
+  const { items } = useContext(Ctx), router = useRouter(), ids = items.length > 1 ? items.map((i) => i.id).join(",") : null;
+  useEffect(() => { if (ids) router.replace(`/compare?ids=${ids}`); }, [ids, router]);
+  return ids ? <p role="status" className="text-soft">Opening your comparison</p> : children;
 }
 export function CompareTray() {
   const { items, toggle, clear } = useContext(Ctx);

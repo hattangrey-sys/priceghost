@@ -40,7 +40,7 @@ export type ProductCard = {
   id: string; variantId: string; variantLabel: string; title: string; brand: string | null; category: string | null; categoryId: string | null; imageUrl: string | null;
   rating: { value: number; count: number } | null; price: number | null; shipping: number | null; listPrice: number | null; currency: string;
   stores: number; retailer: string | null; condition: Condition | null; verifiedAt: string | null; inStock: boolean;
-  score: GhostScore; verdict: string; claim: ClaimCheck | null; marketMedian: number | null; split: boolean; value: number | null;
+  score: GhostScore; verdict: string; claim: ClaimCheck | null; marketMedian: number | null; split: boolean; value: number | null; /** No store we compared here is cheaper. One can be, if we know too little about it to suggest it. */ isLowest: boolean;
   relation: Relation; usedFrom: number | null; specs: { name: string; value: string }[]; features: string[]; aiAllowed: boolean;
   best: Offer | null; usual: Usual | null; regular: RegularPrice | null; lowestSeen: number | null; offers: Offer[];
   /** Price for 100 g, 100 ml or one, where the store states the amount. */
@@ -184,7 +184,7 @@ function judge(rows: ListingRow[], history: DayPoint[], opts: { includeUsed?: bo
     Number(b.matchType === "exact") - Number(a.matchType === "exact") || Number(comparable(b.condition)) - Number(comparable(a.condition)) || Number(home(b)) - Number(home(a)) || (a.total ?? 9e15) - (b.total ?? 9e15));
   const marketMedian = !split && storeLow.size >= 3 ? median([...storeLow.values()]) : null;
   const usual: Usual | null = !best || split ? null : regular && regular.price > best.price! * 1.02 ? { price: regular.price, kind: "regular" } : marketMedian && marketMedian > best.price! * 1.02 ? { price: marketMedian, kind: "typical" } : null;
-  return { offers, best, cheapest, score, verdict, stats, split, marketMedian, regular, usual, passedOver, stores: storeLow.size, currency };
+  return { offers, best, cheapest, score, verdict, stats, split, marketMedian, regular, usual, passedOver, stores: storeLow.size, isLowest: !!best && [...storeLow.values()].every((n) => n >= basis(best)), currency };
 }
 
 /* ───────────── Refreshing ───────────── */
@@ -308,7 +308,7 @@ export async function getCards(productIds: string[], market: Market, opts: { que
       rating: p.ratingValue && p.ratingCount ? { value: p.ratingValue, count: p.ratingCount } : null,
       price: j.best?.price ?? null, shipping: j.best?.shipping ?? null, listPrice: j.best?.listPrice ?? null, currency: MARKETS[market].currency,
       stores: j.stores, retailer: j.best?.retailer.name ?? null, condition: j.best?.condition ?? null, verifiedAt: j.best?.verifiedAt ?? null, inStock: !!j.best,
-      score: j.score, verdict: j.verdict, claim: j.best?.claim ?? null, marketMedian: j.marketMedian, split: !!j.split, value: null,
+      score: j.score, verdict: j.verdict, claim: j.best?.claim ?? null, isLowest: j.isLowest, marketMedian: j.marketMedian, split: !!j.split, value: null,
       relation: opts.query ? relateToQuery(opts.query, `${p.title} ${p.brand ?? ""} ${v.label === "Standard" ? "" : v.label}`).relation : "exact", usedFrom: j.best ? null : j.cheapest?.price ?? null, specs: p.specs, features: p.features,
       aiAllowed: rows.every((r) => policy(r.source).ai), best: j.best, usual: j.usual, regular: j.regular, lowestSeen: j.stats && j.stats.days >= 14 ? j.stats.low : null, offers: j.offers,
       unit: j.best?.price ? unitPrice({ title: p.title, variantLabel: v.label, category: p.category, categoryId: p.categoryId }, j.best.price) : null,

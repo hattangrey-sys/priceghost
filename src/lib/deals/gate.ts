@@ -13,6 +13,7 @@ export const MISS: Record<Miss, string> = {
   inflated: "had a \u201cwas\u201d price that doesn't check out", abroad: "were only cheaper from another country", origin: "were from stores we couldn't place in Canada", seller: "were from sellers we know too little about",
   used: "are only sold used or refurbished", stock: "were sold out when we asked the store", delivery: "lost their saving to delivery", changed: "cost more in the store's cart than listed", unchecked: "had a store whose cart we couldn't check",
 };
+export const missText = (k: Miss, n: number) => (n === 1 ? MISS[k].replace(/^were\b/, "was").replace(/^are\b/, "is").replace("they normally do", "it normally does") : MISS[k]);
 export type Verdict = { ok: true; saving: number; percent: number } | { ok: false; why: Miss };
 const LEAST = 0.07; // what must be left of the saving once delivery is paid
 

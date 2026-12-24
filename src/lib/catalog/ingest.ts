@@ -1,4 +1,5 @@
 import "server-only";
+import { floorPrice } from "./floor";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, schema as t } from "@/db";
 import { policy } from "../sources/registry";
@@ -20,18 +21,20 @@ export async function mapLimit<A, B>(items: A[], limit: number, fn: (a: A) => Pr
   return out;
 }
 
-/** Stores use $0.01 as "call us" or "sold out". Real products cost at least a dollar. */
-const MIN_PRICE = 100;
-/** The other placeholder is a wall of one digit, like $777,777. */
-const placeholder = (cents: number) => cents < MIN_PRICE || (cents >= 5_000_000 && /^(\d)\1+$/.test(String(Math.floor(cents / 100))));
+/** One kind of placeholder is $0.01, which `floorPrice` catches. The other is a wall of one digit, like $777,777. */
+const placeholder = (cents: number) => cents >= 5_000_000 && /^(\d)\1+$/.test(String(Math.floor(cents / 100)));
 
 /** Saves what a source returned and gives back our product ids, in the same order. */
 export type Shelf = { department: string; categoryId?: string };
 /** `shelf` is where the source found these: we asked it for one category, so everything it returned belongs there. */
 export async function ingest(source: string, market: Market, list: SourceProduct[], shelf?: Shelf): Promise<string[]> {
   const currency = MARKETS[market].currency;
+  if (!list.length) return [];
+  const filed = new Map((await db.select({ id: t.productSources.externalId, categoryId: t.products.categoryId }).from(t.productSources).innerJoin(t.products, eq(t.products.id, t.productSources.productId))
+    .where(and(eq(t.productSources.source, source), inArray(t.productSources.externalId, list.map((p) => p.externalId))))).map((r) => [r.id, r.categoryId]));
+  const least = (p: SourceProduct) => Math.max(floorPrice(filed.get(p.externalId)), floorPrice(shelf?.categoryId));
   const usable = list
-    .map((p) => ({ ...p, offers: p.offers.filter((o) => o.currency === currency && !placeholder(o.price)) }))
+    .map((p) => ({ ...p, offers: p.offers.filter((o) => o.currency === currency && !placeholder(o.price) && o.price >= least(p)) }))
     .filter((p) => p.offers.length > 0);
   if (!usable.length) return [];
 

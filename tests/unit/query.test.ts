@@ -26,3 +26,10 @@ describe("parsePastedUrl", () => {
   it("ignores ordinary searches", () => { expect(parsePastedUrl("sony headphones")).toBeNull(); expect(parsePastedUrl("arc'teryx jacket")).toBeNull(); });
   it("admits when a link says nothing", () => expect(parsePastedUrl("https://shop.example/p/12345678")?.hint).toBe(""));
 });
+
+describe("asking about one price", () => {
+  it.each([
+    ["Is the Sony WH-1000XM5 at $299 a good price?", "Sony WH-1000XM5", 29900], ["is a PS5 for $450 worth it", "PS5", 45000], ["Should I buy the Dyson V15 at $799.99 or wait?", "Dyson V15", 79999],
+    ["Dyson V15 for $600 good deal?", "Dyson V15", 60000], ["Is this espresso machine worth it, or should I wait?", "espresso machine", undefined], ["island table for $200", "island table for $200", undefined],
+  ])("%s", (q, terms, asking) => { const r = parseQuery(q); expect(r.terms).toBe(terms); expect(r.asking).toBe(asking); });
+});

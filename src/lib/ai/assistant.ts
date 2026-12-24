@@ -1,6 +1,7 @@
 import "server-only";
 import { formatMoney } from "../money";
-import { search, sortCards, type ProductCard } from "../catalog/service";
+import { checkPrice } from "../catalog/check";
+import { getProduct, search, sortCards, type ProductCard, type ProductView } from "../catalog/service";
 import { MARKETS, type Market } from "../sources/types";
 import { AI_MODEL, FALLBACK, ai, aiConfigured, aiProblem } from "./client";
 import { ungroundedAmounts } from "./grounding";
@@ -82,10 +83,14 @@ async function* basic(message: string, market: Market, includeUsed: boolean): As
     const failed = results.flatMap((r) => r.asked).find((a) => !a.ok);
     const top = isCompare ? results.map((r) => r.cards.find((c) => c.price)).filter((c): c is ProductCard => !!c)
       : (results[0].parsed.sort ? results[0].cards : sortCards(results[0].cards, wantsBest ? "value" : "relevant")).filter((c) => c.price).sort((a, b) => (wantsBest ? Number(evidence(b)) - Number(evidence(a)) : 0)).slice(0, 3);
-    let text: string;
+    let text: string, view: ProductView | null = null;
     if (!top.length) text = failed?.message ?? "I couldn't find a current price for that. Try the product's name and model.";
     else if (isCompare) text = `Here's what I found for each. ${[...top].sort((a, b) => a.price! - b.price!)[0].title} is the cheapest at ${formatMoney(Math.min(...top.map((c) => c.price!)), top[0].currency)}.`;
-    else {
+    else if (results[0].parsed.asking && top[0].relation === "exact" && (view = await getProduct(top[0].id, market, { variantId: top[0].variantId }))) {
+      // They named a product and a price, so judge that price rather than recommend something.
+      const asking = results[0].parsed.asking, r = checkPrice(view, asking), money = (n: number) => formatMoney(n, view!.currency);
+      text = `${money(asking)} for ${view.title}${r.score.status === "scored" ? `: ${r.score.classification}, Ghost Score ${r.score.score}` : ""}. ${r.verdict}${r.better ? ` ${r.better.retailer.name} has it for ${money(r.better.total!)}${r.better.shipping == null ? " before shipping" : ""}.` : ""}`;
+    } else {
       const c = top[0];
       text = `${c.relation === "exact" ? (wantsBest && evidence(c) ? "Going by price and ratings alone, I'd start with" : "The closest match is") : "I didn't find that exact product. The nearest is"} ${c.title} at ${formatMoney(c.price!, c.currency)}${c.retailer ? ` from ${c.retailer}` : ""}. ${c.verdict}`;
     }

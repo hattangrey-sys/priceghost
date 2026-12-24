@@ -15,7 +15,7 @@ export function ScoreChip({ score, className }: { score: GhostScore; className?:
   );
 }
 
-const ZONES = [{ to: 38, name: "Overpriced" }, { to: 60, name: "Fair" }, { to: 74, name: "Good" }, { to: 88, name: "Excellent" }, { to: 100, name: "Exceptional" }];
+const ZONES = [{ to: 38, name: "Overpriced" }, { to: 60, name: "Fair" }, { to: 74, name: "Good" }, { to: 88, name: "Excellent" }, { to: 100, name: "Top" }];
 /** A ruler, not a dial: you can see how close the price sits to the next verdict. */
 export function ScoreScale({ score }: { score: Extract<GhostScore, { status: "scored" }> }) {
   const tone = TONE[score.classification];
@@ -28,7 +28,7 @@ export function ScoreScale({ score }: { score: Extract<GhostScore, { status: "sc
       <div className="relative mt-9" aria-hidden="true">
         <span className={cn("absolute -top-7 -translate-x-1/2", text[tone])} style={{ left: `${Math.min(97, Math.max(3, score.score))}%` }}><GhostMark size={24} /></span>
         <div className="flex gap-0.5">{ZONES.map((z, i) => { const from = i ? ZONES[i - 1].to : 0; const here = score.score >= from && (score.score < z.to || z.to === 100); return <span key={z.name} style={{ width: `${z.to - from}%` }} className={cn("h-1.5 rounded-sm", here ? (tone === "good" ? "bg-accent" : tone === "even" ? "bg-text" : "bg-warn") : "bg-line")} />; })}</div>
-        <div className="mt-2 flex gap-0.5 text-xs text-muted">{ZONES.map((z, i) => <span key={z.name} style={{ width: `${z.to - (i ? ZONES[i - 1].to : 0)}%` }} className={cn("whitespace-nowrap", i === 4 && "flex justify-end max-sm:hidden")}>{z.name}</span>)}</div>
+        <div className="mt-2 flex gap-0.5 text-xs text-muted">{ZONES.map((z, i) => <span key={z.name} style={{ width: `${z.to - (i ? ZONES[i - 1].to : 0)}%` }} className={cn("whitespace-nowrap", i === 4 && "flex justify-end")}>{z.name}</span>)}</div>
       </div>
     </div>
   );

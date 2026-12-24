@@ -5,12 +5,13 @@ import { within } from "./departments";
  * What decides whether something is the right one, by kind of product. A shoe needs a size, a battery needs a voltage, a
  * fridge has to fit. We show what the store's own words say and name what they leave out, and never fill a gap with a guess.
  */
-type Rule = { label: string; find: RegExp; spec?: RegExp; why?: string };
+type Rule = { label: string; find: RegExp; spec?: RegExp; why?: string; /** What a description has to say instead, when the word alone turns up in passing: "pairs well with denim". */ said?: RegExp };
 type Guide = { depts?: string[]; ids?: string[]; words?: RegExp; rules: Rule[]; note?: string };
 const DIMS = /\b\d+(?:\.\d+)?\s*(?:"|”|in(?:ch(?:es)?)?|cm|mm)?\s*(?:[wdhl]\b)?\s*[x×]\s*\d+(?:\.\d+)?\s*(?:"|”|in(?:ch(?:es)?)?|cm|mm)?\s*(?:[wdhl]\b)?(?:\s*[x×]\s*\d+(?:\.\d+)?\s*(?:"|”|in(?:ch(?:es)?)?|cm|mm)?)?/i;
 const YEAR = /\b(?:19[89]\d|20[0-3]\d)(?:\s?[-–/+]\s?(?:20)?\d{2})?\b/, VOLTS = /\b\d{1,3}(?:\.\d)?\s?v(?:olts?)?\b/i;
 const size: Rule = { label: "Size", find: /(?!)/, spec: /^(shoe |us |waist |ring )?sizes?$/i }, colour: Rule = { label: "Colour", find: /(?!)/, spec: /^colou?rs?$/i };
-const material: Rule = { label: "Material", find: /\b(?:\d{2,3}%\s*)?(?:merino|organic cotton|cotton|wool|leather|suede|polyester|nylon|gore-?tex|linen|silk|cashmere|stainless steel|solid wood|oak|walnut|velvet|denim|mesh)\b/i, spec: /material|fabric/i };
+const material: Rule = { label: "Material", find: /\b(?:\d{2,3}%\s*)?(?:merino|organic cotton|cotton|wool|leather|suede|polyester|nylon|gore-?tex|linen|silk|cashmere|stainless steel|solid wood|oak|walnut|velvet|denim|mesh)\b/i, spec: /material|fabric/i,
+  said: /\b\d{2,3}\s?%\s*(?:\w+\s)?(?:merino|cotton|wool|leather|suede|polyester|nylon|linen|silk|cashmere)\b|(?<=\b(?:made (?:of|from|with|in)|crafted (?:of|from|in)|constructed (?:of|from)) (?:\w+ ){0,2})(?:merino|cotton|wool|leather|suede|polyester|nylon|gore-?tex|linen|silk|cashmere|stainless steel|solid wood|oak|walnut|velvet|denim|mesh)\b/i };
 const dims: Rule = { label: "Measurements", find: DIMS, spec: /dimension|^(width|height|depth|size)\b/i, why: "Measure your space, and the doorway it has to pass through." };
 
 const GUIDES: Guide[] = [
@@ -38,7 +39,8 @@ const GUIDES: Guide[] = [
   { ids: ["fr"], depts: ["home"], rules: [dims, material, { label: "Assembly", find: /\b(?:assembly required|no assembly|fully assembled|easy assembly|ready to assemble)\b/i, spec: /assembly/i }], note: "Large items often cost extra to deliver. Check the store's delivery price and its return rules before you pay." },
   { ids: ["ha-15", "ha-14"], depts: ["tools"], words: /\b(milwaukee|dewalt|makita|m18|m12|20v max)\b/, rules: [{ label: "Voltage", find: VOLTS, spec: /volt/i }, { label: "What's included", find: /\b(?:tool only|bare tool|tool-only|kit|combo|with (?:battery|batteries|charger)|\d-(?:tool|piece|pc))\b/i, spec: /includ/i, why: "\u201cTool only\u201d means no battery and no charger." }, { label: "Model number", find: /\b(?:\d{4}-\d{2}[A-Z]*|DC[A-Z]{1,2}\d{3}\w*|X[A-Z]{2}\d{2}\w*)\b/, spec: /model|sku|part/i }] },
   { ids: ["fb"], depts: ["grocery", "pets"], rules: [{ label: "Package size", find: /\b(?:\d+\s?[x×]\s?)?\d+(?:\.\d+)?\s?(?:kg|g|ml|l|lbs?|oz|fl\.? oz)\b|\b\d+\s?(?:-?\s?pack|count|ct|pcs?|pods|bags|rolls)\b/i, spec: /weight|volume|size/i, why: "Compare the price per 100 g or 100 ml, not the price on the box." }], note: "These are online prices for delivery, and may differ from a store near you." },
-  { ids: ["hb"], depts: ["beauty"], rules: [{ label: "Amount", find: /\b\d+(?:\.\d+)?\s?(?:ml|g|fl\.?\s?oz|oz)\b/i, spec: /size|volume|weight/i, why: "Testers, minis and refills look the same in a photo." }, { label: "Type", find: /\b(?:eau de parfum|eau de toilette|edp|edt|extrait|parfum|cologne|tester|refill|travel size|mini)\b/i, spec: /type|concentration/i }] },
+  { ids: ["hb-3-2-8"], words: /\b(eau de (parfum|toilette)|edp|edt|cologne)\b/, rules: [{ label: "Amount", find: /\b\d+(?:\.\d+)?\s?(?:ml|g|fl\.?\s?oz|oz)\b/i, spec: /size|volume|weight/i, why: "Testers, minis and refills look the same in a photo." }, { label: "Type", find: /\b(?:eau de parfum|eau de toilette|edp|edt|extrait|parfum|cologne|tester|refill|travel size|mini)\b/i, spec: /type|concentration/i, said: /\beau de (?:parfum|toilette)\b/i }] },
+  { ids: ["hb"], depts: ["beauty"], rules: [{ label: "Amount", find: /\b\d+(?:\.\d+)?\s?(?:ml|g|fl\.?\s?oz|oz)\b/i, spec: /size|volume|weight/i, why: "Minis and refills look the same in a photo." }] },
   { ids: ["ae-2-2-3"], words: /\b(booster|tcg|trading card|hobby box)\b/, rules: [{ label: "Language", find: /\b(?:english|japanese|korean|chinese|french|german)\b/i, spec: /language/i, why: "Japanese boxes hold fewer cards and cost less." }, { label: "Sealed", find: /\b(?:factory )?sealed\b/i, spec: /sealed/i }, { label: "Pack count", find: /\b\d{1,3}\s?(?:packs?|boosters)\b/i, spec: /packs/i }, { label: "Grade", find: /\b(?:psa|bgs|cgc|sgc)\s?\d{1,2}(?:\.5)?\b/i, spec: /grade/i }], note: "These are asking prices. We don't have completed-sale prices, so look up recent sales before you pay a collector's price." },
   { depts: ["collectibles"], rules: [{ label: "Scale", find: /\b1[:/]\d{1,3}\b/, spec: /scale/i }, { label: "Edition", find: /\b(?:limited edition|exclusive|numbered|chase|first edition|signed)\b/i, spec: /edition/i }, { label: "Condition", find: /\b(?:mint|sealed|new in box|nib|open box|used)\b/i, spec: /condition/i }], note: "These are asking prices. We don't have completed-sale prices, so look up recent sales before you pay a collector's price." },
   { ids: ["aa-1"], depts: ["fashion"], rules: [size, colour, material, { label: "Fit", find: /\b(?:slim|regular|relaxed|oversized|loose|athletic|tapered|straight)(?:[\s-]fit)?\b/i, spec: /fit/i }] },
@@ -65,7 +67,7 @@ export function factsFor(p: Thing): Facts | null {
     const opt = r.spec && p.options?.find((o) => r.spec!.test(o.name.trim())), spec = r.spec && p.specs?.find((s) => r.spec!.test(s.name.trim()));
     if (opt) return { label: r.label, value: tidy(opt.label), from: "option" };
     if (spec) return { label: r.label, value: tidy(spec.value), from: "details", why: r.why };
-    const label = p.options?.map((o) => o.label).join(" ").match(r.find), title = p.title.match(r.find), said = p.description?.match(r.find);
+    const label = p.options?.map((o) => o.label).join(" ").match(r.find), title = p.title.match(r.find), said = p.description?.match(r.said ?? r.find);
     const m = label ?? title ?? said;
     return { label: r.label, value: m ? tidy(m[1] ?? m[0]) : null, from: label ? "option" : title ? "title" : said ? "description" : null, why: r.why };
   });

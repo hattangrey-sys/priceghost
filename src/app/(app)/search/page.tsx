@@ -9,6 +9,7 @@ import { db, schema as t } from "@/db";
 import { browse } from "@/lib/catalog/browse";
 import { track } from "@/lib/events";
 import { formatMoney } from "@/lib/money";
+import { parseQuery } from "@/lib/catalog/query";
 import { one, paying } from "@/lib/params";
 import { callerKey, rateLimit } from "@/lib/ratelimit";
 import { getMarket, getViewer } from "@/lib/session";
@@ -28,7 +29,7 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
 }
 
 async function Results({ q, sp }: { q: string; sp: Awaited<PageProps<"/search">["searchParams"]> }) {
-  const v = await getViewer(), market = await getMarket(), pay = paying(sp);
+  const v = await getViewer(), market = await getMarket(),  said = parseQuery(q).asking, pay = paying(sp) ?? (said ? { raw: (said / 100).toFixed(2), minor: said } : null);
   if (!(await rateLimit(`search:${await callerKey(v?.id)}`, 90, 600)).ok) return <Notice tone="warn">You&apos;re searching very quickly. Wait a few minutes and try again.</Notice>;
   const r = await browse({ q, sp, market, includeUsed: v?.profile.includeUsed });
   track("search", { mode: r.mode, results: r.cards.length > 0, category: r.topic?.dept ?? r.parsed.category ?? "other" });

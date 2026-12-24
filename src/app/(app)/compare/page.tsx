@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { z } from "zod";
+import { CompareSaved } from "@/components/product/compare";
 import { ProductImage } from "@/components/product/bits";
 import { ScoreChip } from "@/components/product/score";
 import { PageHead } from "@/components/shell/page";
@@ -18,7 +19,8 @@ export const metadata: Metadata = { title: "Compare" };
 export default async function Compare({ searchParams }: PageProps<"/compare">) {
   const ids = [...new Set((one((await searchParams).ids) ?? "").split(",").filter((i) => z.uuid().safeParse(i).success))].slice(0, 4);
   const market = await getMarket(), v = await getViewer(), problem = await refreshProducts(ids, market), cards = await getCards(ids, market, { includeUsed: v?.profile.includeUsed });
-  if (cards.length < 2) return <EmptyState page title="Pick two to four products" action={<ButtonLink href="/explore" variant="primary">Find products</ButtonLink>}><p>Use the plus button on any product, then choose Compare.</p></EmptyState>;
+  const none = <EmptyState page title="Pick two to four products" action={<ButtonLink href="/explore" variant="primary">Find products</ButtonLink>}><p>Use the plus button on any product, then choose Compare.</p></EmptyState>;
+  if (cards.length < 2) return ids.length ? none : <CompareSaved>{none}</CompareSaved>;
   track("compare", { count: cards.length });
   const money = (n: number) => formatMoney(n, cards[0].currency), rows = compareSpecs(cards);
   const priced = cards.filter((c) => c.price), cheapest = priced.length > 1 ? priced.reduce((a, b) => (b.price! < a.price! ? b : a)) : null;
