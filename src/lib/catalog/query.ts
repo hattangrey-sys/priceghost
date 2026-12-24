@@ -1,4 +1,5 @@
-import { fold } from "./match";
+import { departmentOf } from "./departments";
+import { fold, namedBrand } from "./match";
 
 export type ParsedQuery = {
   raw: string;
@@ -8,36 +9,21 @@ export type ParsedQuery = {
   maxPrice?: number;
   condition?: "new" | "used" | "refurbished";
   sort?: SortKey;
+  /** Department, from the words alone. */
   category?: string;
   brand?: string;
+  /** Details a store lists as options. Only ones people state plainly: "white", "size 12", "women's". */
+  attributes?: { name: "Color" | "Size" | "Target gender"; values: string[] }[];
+  /** The words that name the product, before any "for", "with" or measurements. */
+  head?: string;
+  /** They mean one particular product but haven't said which, as in "this exact perfume". */
+  unnamed?: boolean;
+  /** What it has to work with. We can't confirm that, so the page has to say so. */
+  fits?: string;
 };
-export const SORTS = ["relevant", "total", "rated", "value", "discount"] as const;
+export const SORTS = ["relevant", "total", "rated", "value", "discount", "stores"] as const;
 export type SortKey = (typeof SORTS)[number];
 
-export const CATEGORIES = [
-  { slug: "headphones", label: "Headphones", query: "wireless noise cancelling headphones", popular: ["Sony WH-1000XM6", "JBL Tune 770NC"] as string[], match: /headphone|earbud|earphone|airpods|headset/ },
-  { slug: "laptops", label: "Laptops", query: "laptop computer", popular: [] as string[], match: /laptop|macbook|notebook computer|chromebook/ },
-  { slug: "phones", label: "Phones", query: "unlocked smartphone", popular: [] as string[], match: /\bphone|iphone|smartphone|galaxy s\d|pixel \d/ },
-  { slug: "tvs", label: "TVs", query: "4k smart tv", popular: ["Samsung S95H 65 OLED TV", "Samsung QN65S90HAEXZC"] as string[], match: /\btv\b|television|\boled\b/ },
-  { slug: "monitors", label: "Monitors", query: "computer monitor", popular: ["Dell S2725 monitor"] as string[], match: /monitor/ },
-  { slug: "gaming", label: "Gaming", query: "gaming console accessories", popular: ["Xbox wireless controller", "Nintendo Switch 2"] as string[], match: /gaming|console|playstation|xbox|nintendo|\bps5\b/ },
-  { slug: "storage", label: "Storage", query: "external ssd", popular: ["Samsung 990 Pro 2TB", "Crucial X9 1TB"] as string[], match: /\bssd\b|hard drive|memory card|\bnas\b/ },
-  { slug: "shoes", label: "Shoes", query: "running shoes", popular: ["On Cloud 6", "Hoka Clifton 10"] as string[], match: /shoe|sneaker|boot|air force|jordan/ },
-  { slug: "outdoors", label: "Outdoors", query: "camping backpack", popular: ["Garmin inReach Mini 2", "Osprey Atmos AG 65"] as string[], match: /tent|backpack|camping|hiking|jacket/ },
-  { slug: "kitchen", label: "Kitchen", query: "espresso machine", popular: ["Breville Barista Express", "Ninja Creami"] as string[], match: /espresso|coffee|blender|air fryer|kitchen|cookware/ },
-  { slug: "home", label: "Home", query: "robot vacuum", popular: [] as string[], match: /vacuum|lamp|chair|desk|mattress|purifier/ },
-  { slug: "toys", label: "Toys", query: "building blocks set", popular: ["LEGO 10316", "Catan board game"] as string[], match: /lego|toy|puzzle|board game|building (set|block)/ },
-] as const;
-/**
- * What the deals pages check. Deals need several stores selling the same thing, so products we found
- * widely sold in Canada (December 2026) go first. Nothing about their price is assumed.
- */
-export const dealQueries = (cats: readonly { query: string; popular: string[] }[]) =>
-  cats.length === 1 ? [...cats[0].popular, cats[0].query] : [...new Set([...cats.map((c) => c.popular[0] ?? c.query), ...cats.slice(0, 2).map((c) => c.query)])];
-export type CategorySlug = (typeof CATEGORIES)[number]["slug"];
-export const categoryOf = (text: string) => CATEGORIES.find((c) => c.match.test(fold(text)))?.slug;
-
-const BRANDS = ["apple", "samsung", "sony", "bose", "lg", "dell", "hp", "lenovo", "asus", "acer", "msi", "nike", "adidas", "new balance", "dyson", "ninja", "breville", "logitech", "razer", "sandisk", "crucial", "western digital", "google", "nintendo", "microsoft", "lego", "jbl", "sennheiser", "anker", "garmin", "canon", "nikon", "gopro", "hisense", "tcl", "arc'teryx", "north face", "patagonia", "lululemon", "roomba", "kitchenaid", "philips"];
 
 const NUM = String.raw`\$?\s*(\d[\d,]*(?:\.\d{1,2})?)\s*(k\b)?\s*(?:dollars|bucks|cad|usd|\$)?`;
 const UNIT_AFTER = /^\s*(?:gb|tb|hz|inch|inches|in\b|"|mm|cm|mah|w\b|lbs?|kg|oz|ml|people|person|years?|days?|hours?|km|m\b)/i;
@@ -45,7 +31,7 @@ const UNIT_AFTER = /^\s*(?:gb|tb|hz|inch|inches|in\b|"|mm|cm|mah|w\b|lbs?|kg|oz|
 /** Deterministic, so a search works identically with or without an AI key. */
 export function parseQuery(input: string): ParsedQuery {
   const raw = input.replace(/\s+/g, " ").trim().slice(0, 200);
-  let s = ` ${raw} `;
+  let s = ` ${raw.replace(/[.?!,;:]+(?=\s|$)/g, "")} `;
   const out: ParsedQuery = { raw, terms: raw };
   const amount = (d: string, k?: string) => Math.round(Number(d.replace(/,/g, "")) * (k ? 1000 : 1) * 100);
   const take = (re: RegExp, fn: (m: RegExpMatchArray) => void) => {
@@ -68,13 +54,34 @@ export function parseQuery(input: string): ParsedQuery {
   else if (/\b(best value|value for money|bang for)\b/i.test(s)) out.sort = "value";
   else if (/\b(best|top rated|highest rated)\b/i.test(s)) out.sort = "rated";
 
-  s = s.replace(/\b(find me|show me|i want|i need|looking for|search for|can you find|please|the best value|best value|the cheapest|cheapest|the best|best|top rated|highest rated|lowest price|cheap|brand new|refurbished|renewed|refurb|used|second ?hand|pre-?owned|deals? on|a good|good)\b/gi, " ")
-    .replace(/\s+(for|under|with|on|a|an|the)\s*$/i, " ").replace(/^\s*(a|an|the|for|some)\s+/i, " ").replace(/\s+/g, " ").trim();
+  // "White sneakers in size 12" is one product with two options, which catalogues can filter by.
+  const attributes: NonNullable<ParsedQuery["attributes"]> = [];
+  const size = s.match(/\b(?:in\s+)?(?:a\s+)?(?:us\s+)?size\s+(\d{1,2}(?:\.5)?|x{0,3}[sl]|m|small|medium|large|[2-5]xl)\b/i);
+  if (size) { attributes.push({ name: "Size", values: [size[1].toUpperCase()] }); s = s.replace(size[0], " "); }
+  const who = s.match(/\b(?:for\s+)?(women'?s?|men'?s?|ladies'?)\b/i);
+  if (who) attributes.push({ name: "Target gender", values: [/^(w|l)/i.test(who[1]) ? "Female" : "Male"] });
+  const works = s.match(/\b(?:compatible with|that fits?|fits?|to fit|works? with)\s+(?:my\s+|an?\s+|the\s+)?(.{3,80})$/i);
+  if (works) { out.fits = works[1].trim(); s = s.replace(works[0], ` for ${works[1]}`); }
+
+  s = s.replace(/\b(find me|show me|i want|i need|looking for|search for|can you find|please|the best value|best value|the cheapest|cheapest|the best|best|top rated|highest rated|lowest price|cheap|brand new|refurbished|renewed|refurb|used|second ?hand|pre-?owned|deals? on|a good|good|find|get me|buy|price (?:for|of|on)|prices?|canadian|canada|in cad|cad|right now|today|this exact|exact|my)\b/gi, " ")
+    .replace(/^\s*(?:(?:for|on|the|of|in)\s+)+/i, " ").replace(/\s+(for|under|with|on|in|a|an|the)\s*$/i, " ").replace(/^\s*(a|an|the|for|some)\s+/i, " ").replace(/\s+/g, " ").trim();
   out.terms = s || raw;
   const f = ` ${fold(out.terms)} `;
-  out.brand = BRANDS.find((b) => f.includes(` ${fold(b)} `)) ?? (/\biphone|ipad|macbook|airpods\b/.test(f) ? "apple" : undefined);
-  out.category = categoryOf(out.terms);
+  out.brand = namedBrand(out.terms)?.toLowerCase() ?? (/\biphone|ipad|macbook|airpods\b/.test(f) ? "apple" : undefined);
+  out.category = departmentOf(out.terms);
+  const colour = f.match(/ (black|white|red|blue|navy|green|grey|gray|pink|purple|brown|beige|yellow|orange|silver|gold) /);
+  if (colour) attributes.push({ name: "Color", values: [colour[1][0].toUpperCase() + colour[1].slice(1)] });
+  if (attributes.length) out.attributes = attributes;
+  out.head = headOf(out.terms);
+  out.unnamed = /\b(?:this|that) (?:exact|same|specific|particular)\b/i.test(raw) && !out.brand && !/\d/.test(out.terms) && out.terms.split(" ").length <= 2 || undefined;
   return out;
+}
+
+/** "gaming laptop with 32GB RAM for school" is about a gaming laptop. "Laptop for gaming" is too, so the use moves to the front. */
+export function headOf(terms: string): string {
+  const use = terms.match(/^(.+?)\s+for\s+(gaming|school|work|travel|running|hiking|camping|skiing|kids|video editing)\b/i);
+  const t = use ? `${use[2]} ${use[1]}` : terms;
+  return t.split(/\s+(?:for|with|that|which|in|and|or|under|without)\s+|,/i)[0].split(" ").filter((w, i, l) => !(i > 0 && /^\d/.test(w)) && !(/^(inch|in|cm|mm|litre|liter|l|ml|gb|tb|hz|v|volt)$/i.test(w) && /^\d/.test(l[i - 1] ?? ""))).join(" ").trim();
 }
 
 export type PastedUrl = { kind: "product"; url: string; host: string; hint: string; gtin?: string };

@@ -5,13 +5,13 @@
 const TIER_WORDS = ["pro", "max", "plus", "mini", "ultra", "air", "lite", "se", "fe", "slim", "elite", "oled", "digital", "kids", "junior", "women", "men"];
 const ACCESSORY = /\b(case|cases|cover|covers|skin|skins|screen protector|protector|tempered glass|replacement|spare|charger for|cable for|strap|band for|ear ?pads?|ear ?cushions?|holder|mount for|stand for|sticker|decal|sleeve|pouch|compatible with|adapter for|parts?|battery for|remote for|filter for|carrying|wall mount|display case|(?<!with |with a |and |includes |\+ )display stand|support mural|support pour|étui|etui|housse|coque|vitrine|présentoir|protecteur|pièce de rechange)(?![\p{L}])/iu;
 const FOR_DEVICE = /\b(?:for|pour)\s+(the\s+)?(apple|iphone|ipad|samsung|galaxy|sony|nintendo|playstation|xbox|macbook|airpods|bose|google|pixel|dyson|lego)\b/i;
-const UNIT = /^\d+(\.\d+)?(gb|tb|mb|in|inch|cm|mm|ml|l|oz|w|hz|k|g|kg|lb|lbs|mah|pack|pc|pcs|mp|fps|v|ft|m)$/;
+const UNIT = /^\d+(\.\d+)?(gb|tb|mb|in|inch|cm|mm|ml|l|oz|w|wh|kw|hz|k|g|kg|lb|lbs|mah|ah|pack|pc|pcs|mp|fps|v|ft|m)$/;
 const STOP = new Set(["the", "a", "an", "and", "or", "with", "for", "of", "in", "on", "to", "new", "by", "best", "cheap", "cheapest", "buy", "from"]);
 
 export function fold(s: string): string {
   return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
     .replace(/(\d)\s*(?:"|”|-?\s?inch(?:es)?\b|-in\b)/g, "$1inch ")
-    .replace(/(\d)\s+(gb|tb|hz|ml|oz|mm|cm|kg|lb|mah|pack)\b/g, "$1$2")
+    .replace(/(\d)\s+(gb|tb|hz|ml|oz|mm|cm|kg|lb|mah|ah|pack|v)\b/g, "$1$2")
     .replace(/([a-z0-9])[-_/]([a-z0-9])/g, "$1$2")
     .replace(/[^a-z0-9.+ ]+/g, " ").replace(/\s+/g, " ").trim();
 }
@@ -49,16 +49,23 @@ export function relateToQuery(query: string, title: string): { relation: Relatio
   return { relation: coverage >= 0.99 && !hardMiss && !extraTier ? "exact" : "similar", coverage };
 }
 
+const modelYear = (s: string) => { const y = [...new Set(s.match(/(?<![\d$#-])20[12]\d(?![\d-])/g) ?? [])]; return y.length === 1 ? y[0] : null; };
+const BARE = /\b(tool[\s-]only|bare[\s-]tool|outil seul(?:ement)?|no batter(?:y|ies))\b/i, KIT = /\b(kit|combo|with (?:\d+ )?batter(?:y|ies)|w\/ ?batter(?:y|ies))\b/i;
+
 /** Do two titles describe products that must not be merged? Returns the reason, or null. */
 export function conflict(a: string, b: string): string | null {
   const ma = modelTokens(a), mb = modelTokens(b);
   if (ma.length && mb.length && !ma.some((x) => mb.some((y) => x === y || x.startsWith(y) || y.startsWith(x)))) return "different model number";
   const kinds = (l: string[]) => new Map(l.map((u) => [u.replace(/[\d.]/g, ""), u]));
   const ua = kinds(unitTokens(a)), ub = kinds(unitTokens(b));
-  for (const [k, v] of ua) if (["gb", "tb", "inch", "pack", "ml", "oz"].includes(k) && ub.has(k) && ub.get(k) !== v) return "different size or capacity";
+  for (const [k, v] of ua) if (["gb", "tb", "inch", "pack", "ml", "oz", "v", "ah", "kg", "g", "l", "lb"].includes(k) && ub.has(k) && ub.get(k) !== v) return "different size or capacity";
   const ta = tierWords(a), tb = tierWords(b);
   for (const t of ["pro", "max", "mini", "ultra", "plus", "lite", "se", "fe"]) if (ta.has(t) !== tb.has(t)) return "different version";
   if (isAccessory(a) !== isAccessory(b)) return "accessory";
+  // A 2023 bike and a 2025 one, or a drill with and without its batteries, share a name but not a price.
+  const ya = modelYear(a), yb = modelYear(b);
+  if (ya && yb && ya !== yb) return "different model year";
+  if ((BARE.test(a) && KIT.test(b)) || (KIT.test(a) && BARE.test(b))) return "tool only or a full kit";
   return null;
 }
 
@@ -110,13 +117,21 @@ export function normalizeGtin(raw: string): string | null {
 }
 
 /** Only brands we know, and only at the start of a title. A wrong brand is worse than none. */
-const BRANDS = ["Acer", "Adidas", "Anker", "Apple", "Arc'teryx", "Asics", "Asus", "Beats", "Birkenstock", "Bissell", "Black+Decker", "Bose", "Bosch", "Braun", "Breville", "Brother", "Canon", "Casio", "Columbia", "Corsair", "Cosori", "Crocs", "Cuisinart", "De'Longhi", "Dell", "DeWalt", "DJI", "Dreame", "Dyson", "Ecovacs", "Epson", "Eufy", "Fitbit", "Fujifilm", "Garmin", "GoPro", "Google", "Hamilton Beach", "Hisense", "Hoka", "Hoover", "HP", "HyperX", "Instant Pot", "iRobot", "JBL", "Jordan", "Keychron", "Keurig", "KitchenAid", "Le Creuset", "LEGO", "Lenovo", "LG", "Lodge", "Logitech", "Lululemon", "Makita", "Microsoft", "Milwaukee", "MOVA", "MSI", "Nespresso", "New Balance", "Nike", "Nikon", "Ninja", "Nintendo", "Osprey", "Panasonic", "Patagonia", "Philips", "Proscenic", "Puma", "Razer", "Reebok", "Roborock", "Roku", "Samsung", "SanDisk", "Seagate", "Sennheiser", "Shark", "Sonos", "Sony", "SteelSeries", "TCL", "The North Face", "Tineco", "TP-Link", "UGG", "Vans", "Vitamix", "Western Digital", "Yeti"];
+const BRANDS = ["Acer", "Adidas", "Anker", "Apple", "Arc'teryx", "Asics", "Asus", "Beats", "Birkenstock", "Bissell", "Black+Decker", "Bose", "Bosch", "Braun", "Breville", "Brother", "Canon", "Casio", "Columbia", "Corsair", "Cosori", "Crocs", "Cuisinart", "De'Longhi", "Dell", "DeWalt", "DJI", "Dreame", "Dyson", "Ecovacs", "Epson", "Eufy", "Fitbit", "Fujifilm", "Garmin", "GoPro", "Google", "Hamilton Beach", "Hisense", "Hoka", "Hoover", "HP", "HyperX", "Instant Pot", "iRobot", "JBL", "Jordan", "Keychron", "Keurig", "KitchenAid", "Le Creuset", "LEGO", "Lenovo", "LG", "Lodge", "Logitech", "Lululemon", "Makita", "Microsoft", "Milwaukee", "MOVA", "MSI", "Nespresso", "New Balance", "Nike", "Nikon", "Ninja", "Nintendo", "Osprey", "Panasonic", "Patagonia", "Philips", "Proscenic", "Puma", "Razer", "Reebok", "Roborock", "Roku", "Samsung", "SanDisk", "Seagate", "Sennheiser", "Shark", "Sonos", "Sony", "SteelSeries", "TCL", "The North Face", "Tineco", "TP-Link", "UGG", "Vans", "Vitamix", "Western Digital", "Yeti", "3M", "ACANA", "Aerogarden", "Aiper", "AKG", "Alpinestars", "Altra", "AMD", "Amana", "American Tourister", "Anua", "Ariat", "Armani", "Atomic", "Audio-Technica", "Aveda", "Aveeno", "Baby Jogger", "Bandai", "Beauty of Joseon", "Benchmade", "Benro", "BenQ", "Big Agnes", "Bioderma", "Black Diamond", "Blackstone", "Blundstone", "Britax", "Brooks", "Bugaboo", "Bulova", "Burton", "Calvin Klein", "Calphalon", "CamelBak", "Canada Goose", "Carhartt", "Carolina Herrera", "Carter's", "CeraVe", "Certina", "Chanel", "Chicco", "Clarks", "Clek", "Converse", "COSRX", "Cotopaxi", "Cybex", "Danner", "Deuter", "Dickies", "Diono", "Dior", "Doona", "Dr. Martens", "Dynafit", "E Ride Pro", "EcoFlow", "Ecco", "Emile Henry", "Ergobaby", "Estee Lauder", "Evenflo", "EVGA", "Fender", "Festina", "Filson", "Fischer", "Fjallraven", "Fluke", "Fox Racing", "Frigidaire", "Fromm", "Funko", "Garmont", "Geox", "Gibson", "Gigabyte", "Giro", "Globber", "Graco", "Gregory", "Gucci", "Hario", "Hasbro", "Helly Hansen", "Hestan", "Hill's", "Honeywell", "Husqvarna", "Icebreaker", "Igloo", "Innisfree", "Intel", "Invicta", "Isntree", "Jabra", "Jack & Jones", "Jimmy Choo", "Kärcher", "Kenwood", "Kiehl's", "Kingston", "Klein Tools", "Knipex", "Kong", "La Marzocco", "La Roche-Posay", "Lacoste", "Laneige", "Leatherman", "Lelit", "Levi's", "Line 6", "Longines", "Lowepro", "Mammut", "Manfrotto", "Marmot", "Marshall", "Mattel", "Maxi-Cosi", "Medicube", "Medik8", "Merrell", "Miele", "Mizuno", "Moccamaster", "Moleskine", "Moose Knuckles", "Motorola", "Movado", "MSR", "Mystery Ranch", "Napoleon", "Naturepedic", "Neutrogena", "Nordica", "Nuna", "Oakley", "Oclean", "Olaplex", "Olympus", "Omega", "OnePlus", "Oral-B", "Orient", "Orijen", "OtterBox", "Oxo", "Paco Rabanne", "Peak Design", "Petzl", "Pirelli", "Pit Viper", "Pokémon", "Pokemon", "Polaroid", "Polywood", "Prada", "Profitec", "Purina", "Pyrex", "Rancilio", "Ralph Lauren", "Ravensburger", "Redwing", "Ridgid", "Rimowa", "Rockshox", "Rocket Espresso", "Rollerblade", "Rolex", "Rossignol", "Royal Canin", "Ryobi", "Samsonite", "Saucony", "SCARPA", "Schwalbe", "Schwinn", "Scotty Cameron", "Sea to Summit", "SealSkinz", "Segway", "Shimano", "Shure", "SKIN1004", "Skullcandy", "Smartwool", "Some By Mi", "Sorel", "Spalding", "Specialized", "Speedo", "Staub", "Steelcase", "Stihl", "Stokke", "Sur-Ron", "Surron", "Swarovski", "Tacx", "Talaria", "Tamiya", "Taylormade", "Technivorm", "Tecnica", "Teva", "The Ordinary", "Therabody", "Thule", "Timbuk2", "Timex", "Tissot", "Titleist", "Tom Ford", "Topps", "Traeger", "Travelpro", "Trek", "Tudor", "Tumi", "Turtle Beach", "Ultimate Ears", "Uppababy", "Upper Deck", "Valentino", "Vaude", "Vera Bradley", "Versace", "Vessi", "Victorinox", "Volkl", "Wacom", "Wahl", "Weber", "Wera", "Wiha", "Wilson", "Wusthof", "Yamaha", "Yves Saint Laurent", "Zojirushi", "ZWILLING", "Zwift", "79Bike", "KTM", "Yozma", "Topeak", "Ducky", "Elgato", "8BitDo", "GameSir", "Victrix", "Thrustmaster", "Moza", "Fanatec", "Hot Wheels", "Playmobil", "Melissa & Doug", "Fat Brain", "Magna-Tiles", "Eheim", "Fluval", "Hikari", "Catit", "Ruffwear", "Open Farm", "Carna4", "Go! Solutions", "Stella & Chewy's", "Bodum", "Baratza", "Eureka", "Gaggia", "Cricut", "Copic", "Staedtler", "Faber-Castell", "Lamy", "Leuchtturm1917", "Rhodia", "Texas Instruments", "Stanley 1913", "Shark Navigator", "Smith Optics", "Coach New York"];
 const plain = (s: string) => ` ${fold(s.replace(/[®™©]/g, " "))} `;
-const BRAND_KEYS = BRANDS.map((b) => [plain(b), b] as const);
+/** The same maker written two ways. */
+const SAME: Record<string, string> = { Surron: "Sur-Ron", Pokemon: "Pokémon" };
+const BRAND_KEYS = BRANDS.map((b) => [plain(b), SAME[b] ?? b] as const);
 export function brandFrom(title: string): string | null {
   // Allow a few leading words such as "Men's" or "Certified Refurbished".
   const head = ` ${plain(title).trim().split(" ").slice(0, 4).join(" ")} `;
   return BRAND_KEYS.map(([k, b]) => [head.indexOf(k), b] as const).filter(([i]) => i >= 0).sort((a, b) => a[0] - b[0])[0]?.[1] ?? null;
+}
+
+/** A brand anywhere in a search, where people put it wherever they like. */
+export function namedBrand(words: string): string | null {
+  const all = plain(words);
+  return BRAND_KEYS.filter(([k]) => all.includes(k)).sort((a, b) => b[0].length - a[0].length)[0]?.[1] ?? null;
 }
 
 /**

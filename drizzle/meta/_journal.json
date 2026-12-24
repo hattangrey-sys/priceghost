@@ -43,6 +43,13 @@
       "when": 1798103624070,
       "tag": "0005_deal_intelligence",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798105047288,
+      "tag": "0006_departments",
+      "breakpoints": true
     }
   ]
 }

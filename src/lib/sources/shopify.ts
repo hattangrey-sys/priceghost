@@ -150,8 +150,10 @@ export function mapProduct(raw: unknown): SourceProduct | null {
   };
 }
 
-/** How many search results get every store's price, at one request each. */
+/** How many search results get every store's price, at two requests each. */
 const EXPAND = 6;
+/** Requests at a time. The service refuses more than about five a second without a key. */
+const AT_ONCE = 8;
 
 export type ShopifyConfig = { retryMs?: number; id?: string; label?: string; url: string; token: string; profileUrl: string; enabled: boolean };
 
@@ -159,16 +161,28 @@ export function shopifySource(cfg: ShopifyConfig): PriceSource {
   const id = cfg.id ?? "shopify";
   let rpc = 0;
 
-  async function call(tool: string, catalog: Record<string, unknown>, signal?: AbortSignal): Promise<unknown[]> {
-    try { return await once(tool, catalog, signal); }
-    catch (e) {
-      // Refusals here are brief. One more try after a short, uneven pause clears most of them.
-      if (!(e instanceof SourceError) || e.kind !== "rate_limited" || signal?.aborted) throw e;
-      await new Promise((r) => setTimeout(r, cfg.retryMs ?? 700 + Math.random() * 800));
-      return once(tool, catalog, signal);
+  /** A few requests at a time, with whatever someone is waiting for ahead of background work. */
+  let busy = 0;
+  const front: (() => void)[] = [], back: (() => void)[] = [];
+  const enter = (bg: boolean) => (busy < (bg ? AT_ONCE - 3 : AT_ONCE) ? (busy++, Promise.resolve()) : new Promise<void>((r) => (bg ? back : front).push(r)));
+  const leave = () => { const next = front.shift() ?? (busy <= AT_ONCE - 3 ? back.shift() : undefined); if (next) next(); else busy--; };
+
+  type Reply = { products: unknown[]; cursor?: string };
+  const call = async (tool: string, catalog: Record<string, unknown>, signal?: AbortSignal) => (await page(tool, catalog, signal)).products;
+  async function page(tool: string, catalog: Record<string, unknown>, signal?: AbortSignal, bg = false): Promise<Reply> {
+    for (let tries = 0; ; tries++) {
+      await enter(bg);
+      let wait = 0;
+      try { return await once(tool, catalog, signal); }
+      catch (e) {
+        // Refusals here are brief, and the service says how long to wait.
+        if (!(e instanceof SourceError) || e.kind !== "rate_limited" || signal?.aborted || tries >= (bg ? 4 : 2)) throw e;
+        wait = cfg.retryMs ?? Math.min(5000, (e.retryAfter ?? 1) * 1000) * (0.7 + Math.random() * 0.8);
+      } finally { leave(); }
+      await new Promise((r) => setTimeout(r, wait));
     }
   }
-  async function once(tool: string, catalog: Record<string, unknown>, signal?: AbortSignal): Promise<unknown[]> {
+  async function once(tool: string, catalog: Record<string, unknown>, signal?: AbortSignal): Promise<Reply> {
     let res: Response;
     try {
       res = await fetch(cfg.url, {
@@ -181,7 +195,7 @@ export function shopifySource(cfg: ShopifyConfig): PriceSource {
     } catch (e) {
       throw new SourceError(id, "unavailable", `Catalogue did not respond (${(e as Error).name})`);
     }
-    if (res.status === 429) throw new SourceError(id, "rate_limited", "Catalogue rate limit reached");
+    if (res.status === 429) throw new SourceError(id, "rate_limited", "Catalogue rate limit reached", Number(res.headers.get("retry-after")) || undefined);
     if (res.status === 401 || res.status === 403) throw new SourceError(id, "auth", `Catalogue refused the request (${res.status})`);
     if (!res.ok) throw new SourceError(id, "unavailable", `Catalogue returned ${res.status}`);
     const body = (await res.json().catch(() => null)) as { error?: { message?: string }; result?: { isError?: boolean; structuredContent?: Record<string, unknown>; content?: { type: string; text?: string }[] } } | null;
@@ -190,7 +204,8 @@ export function shopifySource(cfg: ShopifyConfig): PriceSource {
     const text = body.result?.content?.find((c) => c.type === "text")?.text;
     if (!sc && text) { try { sc = JSON.parse(text); } catch { /* handled below */ } }
     if (!sc) throw new SourceError(id, "bad_response", "Catalogue response had no content");
-    return Array.isArray(sc.products) ? sc.products : sc.product ? [sc.product] : [];
+    const next = sc.pagination as { has_next_page?: boolean; cursor?: string } | undefined;
+    return { products: Array.isArray(sc.products) ? sc.products : sc.product ? [sc.product] : [], cursor: next?.has_next_page ? next.cursor : undefined };
   }
   const ctx = (m: Market) => ({ address_country: m, currency: MARKETS[m].currency });
   const map = (l: unknown[]) => l.map(mapProduct).filter((p): p is SourceProduct => !!p && p.offers.length > 0);
@@ -211,9 +226,15 @@ export function shopifySource(cfg: ShopifyConfig): PriceSource {
     const local = home.offers.map((o) => ({ ...o, shipsFrom: m })), ids = new Set(local.map((o) => o.externalId));
     return { ...all, offers: [...local, ...all.offers.filter((o) => !ids.has(o.externalId))], complete: true };
   };
+  /** Only the stores here, in one request. Enough to tell whether a product is worth a closer look, so it isn't marked complete. */
+  const local = async (p: SourceProduct, m: Market, signal?: AbortSignal): Promise<SourceProduct> => {
+    const { products } = await page("get_product", { id: p.externalId, context: ctx(m), filters: { available: true, ships_to: { country: m }, ships_from: [{ country: m }] } }, signal, true);
+    const home = products.length ? mapProduct(products[0]) : null;
+    return home?.offers.length ? { ...home, offers: home.offers.map((o) => ({ ...o, shipsFrom: m })) } : p;
+  };
   /** Swaps featured offers for every store's, for the results people will actually look at. */
-  const expand = async (list: SourceProduct[], m: Market, signal?: AbortSignal) =>
-    [...(await Promise.all(list.slice(0, EXPAND).map((p) => detail(p.externalId, m, undefined, signal).then((d) => (d?.offers.length ? d : p), () => p)))), ...list.slice(EXPAND)];
+  const expand = async (list: SourceProduct[], m: Market, signal?: AbortSignal, n = EXPAND, bg = false, chosen = false) =>
+    [...(await Promise.all(list.slice(0, n).map((p) => (bg ? local(p, m, signal) : detail(p.externalId, m, chosen ? p.offers[0]?.options : undefined, signal)).then((d) => (d?.offers.length ? d : p), () => p)))), ...list.slice(n)];
   const limit = cfg.token ? 30 : 10; // keyless calls are capped at 10
 
   return {
@@ -222,17 +243,27 @@ export function shopifySource(cfg: ShopifyConfig): PriceSource {
     configured: () => cfg.enabled && !!cfg.profileUrl,
     async search(input: SearchInput, signal) {
       const price = input.minPrice != null || input.maxPrice != null ? { price: { ...(input.minPrice != null ? { min: input.minPrice } : {}), ...(input.maxPrice != null ? { max: input.maxPrice } : {}) } } : {};
-      const ask = (filters: object) => call("search_catalog", {
+      const only = { ...(input.category ? { categories: [input.category] } : {}), ...(input.attributes?.length ? { attributes: input.attributes } : {}), ...(input.condition === "used" || input.condition === "refurbished" ? { condition: ["secondhand"] } : {}) };
+      const one = (filters: object, cursor?: string) => page("search_catalog", {
         ...(input.query ? { query: input.query } : {}),
         ...(input.image ? { like: [{ image: { content_type: input.image.mediaType, data: input.image.base64 } }] } : {}),
         context: ctx(input.market),
-        filters: { available: true, ships_to: { country: input.market }, ...price, ...filters },
-        pagination: { limit: Math.min(input.limit ?? limit, limit) },
-      }, signal);
+        filters: { available: true, ships_to: { country: input.market }, ...price, ...only, ...filters },
+        pagination: { limit: Math.min(input.limit ?? limit, limit), ...(cursor ? { cursor } : {}) },
+      }, signal, input.background);
+      const ask = async (filters: object) => {
+        const first = await one(filters), out = [...first.products];
+        for (let n = 1, next = first.cursor; next && n < (input.pages ?? 1); n++) {
+          const more = await one(filters, next).catch(() => null); // what we already have is worth showing
+          if (!more) break;
+          out.push(...more.products); next = more.cursor;
+        }
+        return out;
+      };
       // The open search finds the big product groups; the second one finds more stores inside the country.
       const [all, home] = await Promise.all([ask({}), ask({ ships_from: [{ country: input.market }] }).catch(() => [])]);
       const found = [...new Map([...all, ...home].map(mapProduct).filter((p): p is SourceProduct => !!p && p.offers.length > 0).map((p) => [p.externalId, p])).values()];
-      return expand(found, input.market, signal);
+      return expand(found, input.market, signal, input.expand, input.background, !!input.attributes?.length); // someone who asked for size 12 wants every store's price for size 12
     },
     lookup,
     detail,

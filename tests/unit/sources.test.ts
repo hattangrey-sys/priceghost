@@ -54,14 +54,14 @@ describe("Shopify rate limit", () => {
   const src = shopifySource({ enabled: true, url: "https://c.example", profileUrl: "https://p.example", token: "", retryMs: 1 });
   const ok = () => Response.json({ result: { structuredContent: { products: [{ id: "1", title: "Headphones", variants: [variant] }] } } });
   afterEach(() => vi.unstubAllGlobals());
-  it("tries once more, then says so", async () => {
+  it("tries twice more, then says so", async () => {
     let n = 0;
     vi.stubGlobal("fetch", async () => (n++ ? ok() : new Response("", { status: 429 })));
     expect(await src.lookup!(["1"], "CA")).toHaveLength(1);
     const always = vi.fn(async () => new Response("", { status: 429 }));
     vi.stubGlobal("fetch", always);
     await expect(src.lookup!(["1"], "CA")).rejects.toMatchObject({ kind: "rate_limited" });
-    expect(always).toHaveBeenCalledTimes(2);
+    expect(always).toHaveBeenCalledTimes(3);
   });
 });
 describe("eBay mapping", () => {

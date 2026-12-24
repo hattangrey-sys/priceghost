@@ -10,12 +10,12 @@ import { PageHead, Section } from "@/components/shell/page";
 import { buttonClass } from "@/components/ui/button";
 import { Retry } from "@/components/ui/retry";
 import { EmptyState, Notice, Searching } from "@/components/ui/states";
-import { CATEGORIES, dealQueries } from "@/lib/catalog/query";
+import { departmentBySlug, DEPARTMENTS, oldLink } from "@/lib/catalog/departments";
 import { cn } from "@/lib/cn";
 import { MISS } from "@/lib/deals/gate";
 import { filterDeals, groupDeals, readDealFilters } from "@/lib/deals/page";
 import type { DealFilters } from "@/lib/deals/filters";
-import { findDeals, hunt, type Deal, type DealsResult } from "@/lib/deals/service";
+import { hunt, loadDeals, scanNext, type Deal, type DealsResult, type Shown } from "@/lib/deals/service";
 import { formatMoney } from "@/lib/money";
 import { one } from "@/lib/params";
 import { callerKey, rateLimit } from "@/lib/ratelimit";
@@ -26,32 +26,36 @@ export const metadata: Metadata = { title: "Deals" };
 export const maxDuration = 60;
 
 export default async function Deals({ searchParams }: PageProps<"/deals">) {
-  const sp = await searchParams, v = await getViewer(), want = one(sp.c), cat = CATEGORIES.find((c) => c.slug === want), f = readDealFilters(sp);
-  const mine = v?.profile.personalize ? CATEGORIES.filter((c) => v.profile.interests.includes(c.slug)) : [];
-  const set = cat ? [cat] : mine.length ? mine.slice(0, 6) : CATEGORIES.filter((c) => ["headphones", "tvs", "gaming", "storage", "outdoors", "kitchen", "toys"].includes(c.slug));
+  const sp = await searchParams, v = await getViewer(), want = one(sp.c), dept = departmentBySlug(want) ?? departmentBySlug(oldLink(want)?.split("/")[0]), f = readDealFilters(sp), slug = dept?.slug ?? "";
+  const mine = v?.profile.personalize ? DEPARTMENTS.filter((d) => v.profile.interests.includes(d.slug)) : [], all = want === "all";
+  const tabs = [...(mine.length ? [{ slug: "", label: "For you" }, { slug: "all", label: "All" }] : [{ slug: "", label: "All" }]), ...DEPARTMENTS], on = dept?.slug ?? (all && mine.length ? "all" : "");
   return (
     <>
       <PageHead title="Deals">Only new products that are clearly cheaper than normal, from a store here that we could check. The store&apos;s own cart has to confirm it. Some days that&apos;s very few. <Link href="/how-it-works" className="link">How we decide</Link></PageHead>
-      <nav aria-label="Deal categories" className="scroll-x -mx-5 mb-9 flex gap-1 border-b border-line px-5 md:mx-0 md:flex-wrap md:px-0">{[{ slug: "", label: mine.length ? "For you" : "All" }, ...CATEGORIES].map((c) => <Link key={c.slug} href={c.slug ? `/deals?c=${c.slug}` : "/deals"} scroll={false} aria-current={(cat?.slug ?? "") === c.slug ? "page" : undefined} className={cn("-mb-px flex min-h-11 shrink-0 items-center border-b-2 px-3 transition-colors", (cat?.slug ?? "") === c.slug ? "border-accent text-text" : "border-transparent text-muted hover:text-text")}>{c.label}</Link>)}</nav>
-      <Suspense key={JSON.stringify(sp)} fallback={<Searching label="Comparing stores, then checking their carts" />}><Results slug={cat?.slug ?? ""} queries={dealQueries(set)} f={f} /></Suspense>
+      <nav aria-label="Deal categories" className="scroll-x -mx-5 mb-9 flex gap-1 border-b border-line px-5 md:mx-0 md:flex-wrap md:px-0">{tabs.map((c) => <Link key={c.slug} href={c.slug ? `/deals?c=${c.slug}` : "/deals"} scroll={false} aria-current={on === c.slug ? "page" : undefined} className={cn("-mb-px flex min-h-11 shrink-0 items-center border-b-2 px-3 transition-colors", on === c.slug ? "border-accent text-text" : "border-transparent text-muted hover:text-text")}>{c.label}</Link>)}</nav>
+      <Suspense key={JSON.stringify(sp)} fallback={<Searching label="Comparing stores, then checking their carts" />}><Results slug={on} depts={dept ? [slug] : all ? [] : mine.map((d) => d.slug)} f={f} /></Suspense>
     </>
   );
 }
 
-async function Results({ slug, queries, f }: { slug: string; queries: string[]; f: DealFilters }) {
+async function Results({ slug, depts, f }: { slug: string; depts: string[]; f: DealFilters }) {
   const v = await getViewer(), market = await getMarket(), region = await getRegion();
   if (!(await rateLimit(`deals:${await callerKey(v?.id)}`, 60, 600)).ok) return <Notice tone="warn">You&apos;re looking very quickly. Wait a few minutes and try again.</Notice>;
-  const d = await findDeals(market, queries, { region });
+  const d = await loadDeals(market, depts, { region });
   if (d.problem) return <EmptyState tone="asleep" title="We couldn't check for deals" action={<Retry />}><p>{d.problem}</p></EmptyState>;
-  // Asking stores about offers is slow, so it happens after the page is sent and helps the next visit.
-  after(async () => { if ((await rateLimit(`hunt:${market}:${slug}`, 1, 1800)).ok) await hunt([...d.deals, ...d.unconfirmed].map((x) => x.card), market, region).catch((e) => console.error("[hunt]", e)); });
+  // Asking stores about offers and searching more kinds of product are slow, so they happen after the page is sent and help the next visit.
+  after(async () => {
+    const quiet = (what: string) => (e: unknown) => console.error(what, e);
+    if ((await rateLimit(`hunt:${market}:${slug}`, 1, 1800)).ok) await hunt([...d.deals, ...d.unconfirmed].map((x) => x.card), market, region).catch(quiet("[hunt]"));
+    if ((await rateLimit(`scan:${market}:${slug}`, 1, 60)).ok) await scanNext(market, { dept: depts.length === 1 ? depts[0] : undefined, max: 3, ms: 20_000 }).catch(quiet("[scan]"));
+  });
   const money = (n: number) => formatMoney(n, market === "US" ? "USD" : "CAD"), { deals, unconfirmed, used, abroad } = filterDeals(d, f), groups = groupDeals(deals, f);
   const home = market === "CA" ? "Canada" : "the US", nothing = !deals.length && !used.length && !unconfirmed.length && !abroad.length;
   return (
     <>
       <DealFiltersForm f={f} slug={slug} stores={storesIn(d, f)} home={home} />
-      <p className="mb-8 text-soft">{d.deals.length ? `${d.deals.length} of ${d.scanned} products passed every check.` : `None of the ${d.scanned} products we compared passed every check.`} <a href="#rest" className="link">Why the rest didn&apos;t</a></p>
-      {nothing && <EmptyState title={f.active ? "Nothing fits those filters" : "No deals worth your money right now"} action={f.active ? <Link href={slug ? `/deals?c=${slug}` : "/deals"} className={buttonClass()}>Clear filters</Link> : undefined}><p>{f.active ? "Try fewer filters." : "We'd rather show an empty page than dress up ordinary prices. Try another category, or watch a product and we'll tell you when it drops."}</p></EmptyState>}
+      <p className="mb-8 text-soft">{d.deals.length ? `${d.deals.length} ${d.deals.length === 1 ? "deal passes" : "deals pass"} every check right now.` : "Nothing passes every check right now."} We&apos;ve compared {d.scanned.toLocaleString("en-CA")} products so far, across {d.topics} of {d.allTopics} kinds. <a href="#rest" className="link">Why the rest didn&apos;t make it</a></p>
+      {nothing && <EmptyState title={f.active ? "Nothing fits those filters" : "No deals worth your money right now"} action={f.active ? <Link href={slug ? `/deals?c=${slug}` : "/deals"} className={buttonClass()}>Clear filters</Link> : undefined}><p>{f.active ? "Try fewer filters." : "We'd rather show an empty page than dress up ordinary prices. We search more kinds of product after every visit, so look again later. You can also watch a product and we'll tell you when it drops."}</p></EmptyState>}
       {groups.map((g, i) => <Section key={g.title} title={g.title} aside={g.about} className="mt-12"><DealGrid deals={g.deals} money={money} eager={i === 0} /></Section>)}
       {!f.active && d.coupons.length > 0 && (
         <Section title="Codes that worked when we tried them" className="mt-14"><ul className="grid gap-4 md:grid-cols-2">{d.coupons.map(({ coupon: c, card, shop }) => (
@@ -68,12 +72,12 @@ async function Results({ slug, queries, f }: { slug: string; queries: string[]; 
   );
 }
 
-function Rest({ d, home }: { d: DealsResult; home: string }) {
+function Rest({ d, home }: { d: Shown; home: string }) {
   const history = d.deals.some((x) => x.card.lowestSeen != null);
   return (
     <div className="panel p-5 sm:p-6">
       {d.misses.length ? <ul className="space-y-1.5 text-soft">{d.misses.map(([k, n]) => <li key={k}><span className="tnum inline-block w-9 font-medium text-text">{n}</span>{(home === "Canada" ? MISS[k] : MISS[k].replace("Canada", home))}</li>)}</ul> : <p className="text-soft">Everything we compared passed.</p>}
-      <p className="measure mt-4 text-sm text-muted">We compared prices at {d.stores} stores.{!history && " There's no \u201clowest price ever\u201d list, because the catalogue these prices come from doesn't let us keep past prices without permission."} Amazon, Walmart, Best Buy, Costco and Canadian Tire don&apos;t share their prices with us, so check them too.</p>
+      <p className="measure mt-4 text-sm text-muted">{d.oldest && <>These counts go back to <Ago iso={d.oldest} />. Deals above were priced again just now.</>}{!history && " There's no \u201clowest price ever\u201d list, because the catalogue these prices come from doesn't let us keep past prices without permission."} Amazon, Walmart, Best Buy, Costco and Canadian Tire don&apos;t share their prices with us, so check them too.</p>
     </div>
   );
 }

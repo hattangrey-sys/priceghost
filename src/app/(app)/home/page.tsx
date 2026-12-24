@@ -11,9 +11,9 @@ import { Section } from "@/components/shell/page";
 import { ButtonLink } from "@/components/ui/button";
 import { CardGridSkeleton, Notice, Skeleton } from "@/components/ui/states";
 import { db, schema as t } from "@/db";
-import { CATEGORIES, dealQueries } from "@/lib/catalog/query";
+import { DEPARTMENTS } from "@/lib/catalog/departments";
 import { getCards, refreshProducts, trendingProductIds } from "@/lib/catalog/service";
-import { findDeals } from "@/lib/deals/service";
+import { loadDeals } from "@/lib/deals/service";
 import { formatMoney, percentBelow } from "@/lib/money";
 import { one } from "@/lib/params";
 import { getMarket, getRegion, getViewer, type Viewer } from "@/lib/session";
@@ -21,16 +21,16 @@ import type { Market } from "@/lib/sources/types";
 export const metadata: Metadata = { title: "Home" };
 
 export default async function Home({ searchParams }: PageProps<"/home">) {
-  const v = await getViewer(), market = await getMarket(), mine = v?.profile.personalize ? CATEGORIES.filter((c) => v.profile.interests.includes(c.slug)) : [];
+  const v = await getViewer(), market = await getMarket(), mine = v?.profile.personalize ? DEPARTMENTS.filter((c) => v.profile.interests.includes(c.slug)) : [];
   return (
     <>
       {one((await searchParams).gone) && <Notice tone="warn" className="mb-6">That offer has expired, so we didn&apos;t send you there. Search again for the current price.</Notice>}
       {v && !v.profile.onboardedAt && <Notice className="mb-6"><Link href="/onboarding" className="link">Finish setting up</Link> so deals and prices match what you shop for.</Notice>}
       <div className="max-w-3xl pt-2 sm:pt-6"><h1 className="mb-6 text-[2rem] sm:text-[2.75rem]">What are you about to buy?</h1><Suspense><SearchBar big paying id="home-q" /></Suspense>
-        <div className="mt-5 flex flex-wrap gap-2"><ButtonLink href="/scan" size="sm"><ScanLine size={16} />Scan a barcode or photo</ButtonLink>{(mine.length ? mine : CATEGORIES).slice(0, 4).map((c) => <ButtonLink key={c.slug} href={`/explore?c=${c.slug}`} size="sm" variant="quiet">{c.label}</ButtonLink>)}</div></div>
+        <div className="mt-5 flex flex-wrap gap-2"><ButtonLink href="/scan" size="sm"><ScanLine size={16} />Scan a barcode or photo</ButtonLink>{(mine.length ? mine : DEPARTMENTS).slice(0, 5).map((c) => <ButtonLink key={c.slug} href={`/explore/${c.slug}`} size="sm" variant="quiet">{c.label}</ButtonLink>)}<ButtonLink href="/explore" size="sm" variant="quiet">All departments</ButtonLink></div></div>
       {v && <Suspense fallback={<Section title="Your watchlist" className="mt-16"><Skeleton className="h-28" /></Section>}><Watching v={v} market={market} /></Suspense>}
       {v?.profile.personalize && <Suspense><Recent v={v} market={market} /></Suspense>}
-      <Section title={mine.length ? "Real deals in your categories" : "Real deals right now"} className="mt-16" aside={<Link href="/deals" className="link">All deals</Link>}><Suspense fallback={<CardGridSkeleton n={4} />}><Picks market={market} queries={dealQueries((mine.length ? mine : CATEGORIES.filter((c) => ["headphones", "storage", "kitchen", "toys"].includes(c.slug))).slice(0, 4))} /></Suspense></Section>
+      <Section title={mine.length ? "Real deals in your departments" : "Real deals right now"} className="mt-16" aside={<Link href="/deals" className="link">All deals</Link>}><Suspense fallback={<CardGridSkeleton n={4} />}><Picks market={market} depts={mine.map((c) => c.slug)} /></Suspense></Section>
       <Suspense><Trending market={market} /></Suspense>
     </>
   );
@@ -57,11 +57,11 @@ async function Recent({ v, market }: { v: Viewer; market: Market }) {
   await refreshProducts(ids, market);
   return <Section title="Recently viewed" className="mt-16"><CardRow cards={await getCards(ids, market)} /></Section>;
 }
-async function Picks({ queries, market }: { queries: string[]; market: Market }) {
-  const d = await findDeals(market, queries, { limit: 8, region: await getRegion() });
+async function Picks({ depts, market }: { depts: string[]; market: Market }) {
+  const d = await loadDeals(market, depts, { limit: 8, region: await getRegion() });
   if (d.problem) return <Notice tone="warn">{d.problem}</Notice>;
   if (d.deals.length) return <CardGrid cards={d.deals.map((x) => x.card)} />;
-  return <p className="measure text-soft">Nothing to recommend right now. We compared {d.scanned} products and none was clearly cheaper than normal at a store we could check. <Link href="/deals" className="link">See what we found</Link></p>;
+  return <p className="measure text-soft">Nothing to recommend right now. We&apos;ve compared {d.scanned.toLocaleString("en-CA")} products and none was clearly cheaper than normal at a store we could check. <Link href="/deals" className="link">See what we found</Link></p>;
 }
 async function Trending({ market }: { market: Market }) {
   const ids = await trendingProductIds(10);

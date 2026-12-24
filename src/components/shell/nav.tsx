@@ -35,7 +35,7 @@ export function TopSearch({ children }: { children: React.ReactNode }) {
 }
 export function BottomNav() {
   const on = useOn();
-  const items = [MAIN[0], MAIN[1], MAIN[2], MAIN[4], { ...MAIN[6], label: "Ask" }];
+  const items = [MAIN[0], MAIN[1], MAIN[2], MAIN[3], MAIN[4]];
   return (
     <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-ink/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden">
       <div className="mx-auto grid h-16 max-w-md grid-cols-5">

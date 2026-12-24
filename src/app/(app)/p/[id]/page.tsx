@@ -21,8 +21,10 @@ import { buttonClass } from "@/components/ui/button";
 import { Notice, Skeleton } from "@/components/ui/states";
 import { db, schema as t } from "@/db";
 import { mayPayUs } from "@/lib/affiliate";
-import { CATEGORIES } from "@/lib/catalog/query";
+import { departmentBySlug } from "@/lib/catalog/departments";
+import { factsFor, unitPrice } from "@/lib/catalog/facts";
 import { getProduct, search, type Offer, type ProductView } from "@/lib/catalog/service";
+import { findTopic, topicOfCategory } from "@/lib/catalog/taxonomy";
 import { cn } from "@/lib/cn";
 import { checkCoupons, checkStores, finalPrices, shortlist } from "@/lib/deals/final";
 import { track } from "@/lib/events";
@@ -65,6 +67,8 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
     used: cur.offers.filter((o) => o.matchType === "exact" && (o.condition === "used" || o.condition === "refurbished")),
     similar: cur.offers.filter((o) => o.matchType === "similar"),
   };
+  const kind = kindOf(p), dept = departmentBySlug(kind?.dept ?? p.category), facts = factsFor({ title: p.title, category: p.category, categoryId: p.categoryId, description: p.description, specs: p.specs, options: cur.options });
+  const unit = best && unitPrice({ title: p.title, variantLabel: cur.label, category: p.category, categoryId: p.categoryId }, best.price!);
   const path = `/p/${id}?v=${cur.id}`;
   return (
     <>
@@ -74,6 +78,7 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
           <ProductImage src={p.imageUrl} alt={p.title} eager className="aspect-[4/3] w-full lg:aspect-square" />
         </div>
         <div className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+          {(kind || dept) && <nav aria-label="Breadcrumb" className="mb-3 flex flex-wrap gap-x-2 text-sm text-muted">{dept && <Link href={`/explore/${dept.slug}`} className="hover:text-text">{dept.label}</Link>}{kind && <><span aria-hidden="true">/</span><Link href={`/explore/${kind.dept}/${kind.slug}`} className="hover:text-text">{kind.label}</Link></>}</nav>}
           {p.brand && <p className="text-muted">{p.brand}</p>}
           <h1 className="mt-1 text-2xl leading-tight break-words sm:text-[2rem]">{p.title}</h1>
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-muted">
@@ -86,7 +91,7 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
               <>
                 <p className="text-soft">{wary ? "Lowest price at" : "Best price at"} <strong className="font-medium text-text">{best.retailer.name}</strong></p>
                 <p className="mt-6 text-[3.5rem] sm:text-7xl">{typical ? <Afterimage now={money(best.price!)} before={money(typical)} /> : <span className="price"><CountPrice value={best.price!} currency={p.currency} /></span>}</p>
-                <p className="mt-4 text-soft">{typical && <>{cur.usual!.kind === "regular" ? "Regularly" : "Typically"} {money(typical)}, so {money(typical - best.price!)} less. </>}<Shipping o={best} money={money} /></p>
+                <p className="mt-4 text-soft">{typical && <>{cur.usual!.kind === "regular" ? "Regularly" : "Typically"} {money(typical)}, so {money(typical - best.price!)} less. </>}<Shipping o={best} money={money} />{unit && ` That's ${money(unit.price)} ${unit.per === "each" ? "each" : `per ${unit.per}`}.`}</p>
                 <p className="mt-1 text-sm text-muted">{best.condition === "unknown" ? "Condition not stated" : best.condition === "new" ? "New" : `${best.condition[0].toUpperCase()}${best.condition.slice(1)}`}, {best.availability === "in_stock" ? "in stock" : best.availability === "preorder" ? "preorder" : best.availability === "backorder" ? "on backorder" : "stock not confirmed"}. {best.cart ? <>Confirmed in the store&apos;s cart <Ago iso={best.cart.at} /></> : <>Listing checked <Ago iso={best.verifiedAt} /></>}.</p>
                 <div className="mt-1"><SellerNote seller={best.seller} name={best.retailer.name} /></div>
                 <div className="mt-6 flex flex-wrap gap-2.5">
@@ -132,6 +137,13 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
         <Section title="What you'd really pay" id="final" className="mt-16" aside={<RegionPicker value={region.code} regions={REGIONS[market].map(({ code, name }) => ({ code, name }))} />}><Suspense key={`f${cur.id}${region.code}`} fallback={<Checking text="Asking the stores' carts for the real price, stock and delivery" />}><Final id={id} variantId={cur.id} market={market} region={region} /></Suspense></Section>
         <Section title="Coupons and offers" id="coupons" aside={<Link href="/how-it-works#coupons" className="link">What the labels mean</Link>}><Suspense key={`c${cur.id}${region.code}`} fallback={<Checking text="Asking stores what offers they have, and trying any codes" />}><Coupons id={id} variantId={cur.id} market={market} region={region} signedIn={!!v} /></Suspense></Section>
       </>}
+
+      {facts && <Section title="Check before you buy" id="facts" aside="Read from what stores wrote">
+        <div className="panel p-5 sm:p-6">
+          <dl className="grid gap-x-10 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">{facts.list.map((f) => <div key={f.label}><dt className="text-sm text-muted">{f.label}</dt><dd className={cn("mt-0.5 break-words", f.value ? "font-medium" : "text-warn")}>{f.value ?? "Not stated"}{f.why && (!f.value || f.label === "Fits") && <span className="mt-0.5 block text-sm font-normal text-muted">{f.why}</span>}</dd></div>)}</dl>
+          {facts.note && <p className="measure mt-5 border-t border-line pt-4 text-[0.9375rem] text-soft">{facts.note}</p>}
+        </div>
+      </Section>}
 
       <Section title="Where to buy" id="stores" className="mt-16" aside={groups.exact.length > 1 && "Commission plays no part in the order."}>
         {groups.exact.length ? <Offers list={groups.exact} bestId={best?.id} money={money} preferred={v?.profile.preferredRetailers ?? []} /> : <p className="text-muted">No store we can check lists this version new.</p>}
@@ -224,11 +236,14 @@ async function Coupons({ id, variantId, market, region, signedIn }: { id: string
   );
 }
 
+/** The shelf this product belongs on, from the store's own category or else from what its name ends in. */
+const kindOf = (p: { title: string; categoryId: string | null }) => { const own = p.categoryId ? topicOfCategory(p.categoryId) : null, main = own && departmentBySlug(own.dept)?.topics.filter((x) => x.id === own.id); return (main?.length === 1 ? main[0] : own) ?? findTopic(p.title.split(/\s[-–|]\s|,|\(/)[0]); };
+
 async function Alternatives({ p, price, market }: { p: ProductView; price: number; market: "CA" | "US" }) {
-  const cat = CATEGORIES.find((c) => c.slug === p.category);
-  if (!cat) return null;
-  const r = await search({ q: cat.query, market }).catch(() => null);
-  const pool = (r?.cards ?? []).filter((c) => c.price && c.category === p.category).map((c) => ({ ...c, price: c.price! }));
+  const topic = kindOf(p);
+  if (!topic) return null;
+  const r = await search({ q: topic.query, topic, market, pages: 2, expand: 6 }).catch(() => null);
+  const pool = (r?.cards ?? []).filter((c) => c.price && !c.split && c.best?.seller.origin !== "international").map((c) => ({ ...c, price: c.price! }));
   const alts = rankAlternatives({ id: p.id, title: p.title, price, rating: p.rating, specs: p.specs }, pool, (n) => formatMoney(n, p.currency)).slice(0, 4);
   if (!alts.length) return null;
   return (

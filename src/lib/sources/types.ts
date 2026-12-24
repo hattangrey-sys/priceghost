@@ -58,6 +58,15 @@ export type SearchInput = {
   maxPrice?: number;
   image?: { mediaType: string; base64: string };
   limit?: number;
+  /** Keep to one category of Shopify's taxonomy, and to stated options. Sources that can't do this ignore it. */
+  category?: string;
+  attributes?: { name: string; values: string[] }[];
+  condition?: Condition;
+  /** How many pages of results, and for how many of them to ask every store. */
+  pages?: number;
+  expand?: number;
+  /** Nobody is waiting for this one, so it goes behind anything someone is. */
+  background?: boolean;
 };
 
 export interface PriceSource {
@@ -74,7 +83,7 @@ export interface PriceSource {
 }
 
 export class SourceError extends Error {
-  constructor(public source: string, public kind: "rate_limited" | "unavailable" | "bad_response" | "auth", message: string) {
+  constructor(public source: string, public kind: "rate_limited" | "unavailable" | "bad_response" | "auth", message: string, public retryAfter?: number) {
     super(message);
     this.name = "SourceError";
   }

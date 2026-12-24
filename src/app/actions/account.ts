@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { db, schema as t } from "@/db";
 import { act, fail, Id, type Result } from "@/lib/action";
-import { CATEGORIES } from "@/lib/catalog/query";
+import { DEPT_SLUGS } from "@/lib/catalog/departments";
 import { track } from "@/lib/events";
 import { pushConfigured } from "@/lib/push";
 import { callerKey, rateLimit } from "@/lib/ratelimit";
@@ -16,7 +16,7 @@ import { MARKETS } from "@/lib/sources/types";
 const Market = z.enum(Object.keys(MARKETS) as [keyof typeof MARKETS]);
 const Prefs = z.object({
   name: z.string().trim().min(1, "Enter your name").max(60, "Keep it under 60 characters"), market: Market,
-  interests: z.array(z.enum(CATEGORIES.map((c) => c.slug) as [string])).max(CATEGORIES.length), preferredRetailers: z.array(z.string().trim().toLowerCase().max(100)).max(30),
+  interests: z.array(z.enum(DEPT_SLUGS as [string])).max(DEPT_SLUGS.length), preferredRetailers: z.array(z.string().trim().toLowerCase().max(100)).max(30),
   includeUsed: z.boolean(), emailAlerts: z.boolean(), pushAlerts: z.boolean(), personalize: z.boolean(),
 }).partial();
 

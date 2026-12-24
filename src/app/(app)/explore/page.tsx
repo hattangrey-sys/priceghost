@@ -1,30 +1,40 @@
 import type { Metadata } from "next";
+import { ArrowRight } from "lucide-react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { CardGrid } from "@/components/product/card";
-import { PageHead } from "@/components/shell/page";
-import { EmptyState, Notice, Searching } from "@/components/ui/states";
-import { CATEGORIES } from "@/lib/catalog/query";
-import { search } from "@/lib/catalog/service";
-import { cn } from "@/lib/cn";
+import { CardRow } from "@/components/product/card";
+import { PageHead, Section } from "@/components/shell/page";
+import { CardGridSkeleton } from "@/components/ui/states";
+import { departmentBySlug, DEPARTMENTS, oldLink } from "@/lib/catalog/departments";
+import { getCards, refreshProducts, widelySold } from "@/lib/catalog/service";
 import { one } from "@/lib/params";
-import { getMarket, getViewer } from "@/lib/session";
+import { getMarket } from "@/lib/session";
 export const metadata: Metadata = { title: "Explore" };
 
+const ASKS = ["Gaming monitor under $400", "White sneakers size 12", "Best ski boots", "Laptop for gaming under $1,500", "72V battery for an electric dirt bike"];
+
 export default async function Explore({ searchParams }: PageProps<"/explore">) {
-  const want = one((await searchParams).c), cat = CATEGORIES.find((c) => c.slug === want) ?? CATEGORIES[0];
+  const c = one((await searchParams).c), old = oldLink(c) ?? departmentBySlug(c)?.slug;
+  if (old) redirect(`/explore/${old}`);
   return (
     <>
-      <PageHead title="Explore">Popular categories with live prices. Every card shows the lowest price we found for that exact product.</PageHead>
-      <nav aria-label="Categories" className="scroll-x -mx-5 mb-9 flex gap-1 border-b border-line px-5 md:mx-0 md:flex-wrap md:px-0">{CATEGORIES.map((c) => <Link key={c.slug} href={`/explore?c=${c.slug}`} scroll={false} aria-current={c === cat ? "page" : undefined} className={cn("-mb-px flex min-h-11 shrink-0 items-center border-b-2 px-3 transition-colors", c === cat ? "border-accent text-text" : "border-transparent text-muted hover:text-text")}>{c.label}</Link>)}</nav>
-      <h2 className="sr-only">{cat.label}</h2>
-      <Suspense key={cat.slug} fallback={<Searching label={`Checking ${cat.label === "TVs" ? "TV" : cat.label.toLowerCase()} prices`} />}><Grid q={cat.query} slug={cat.slug} /></Suspense>
+      <PageHead title="Explore">Pick a department, or type what you want in your own words. Every price is asked for when you open the page.</PageHead>
+      <ul aria-label="Searches to try" className="mb-12 flex flex-wrap gap-2">{ASKS.map((q) => <li key={q}><Link href={`/search?${new URLSearchParams({ q })}`} className="inline-flex min-h-10 items-center rounded-control border border-line bg-raised px-3.5 text-sm text-soft transition-colors hover:border-edge hover:text-text">{q}</Link></li>)}</ul>
+      <h2 className="sr-only">Departments</h2>
+      <ul className="border-t border-line md:grid md:grid-cols-2 md:gap-x-12">{DEPARTMENTS.map((d) => (
+        <li key={d.slug} className="group border-b border-line py-5">
+          <Link href={`/explore/${d.slug}`} className="flex min-h-8 items-center justify-between gap-4 font-display text-xl font-medium tracking-[-0.02em] transition-colors group-hover:text-accent">{d.label}<ArrowRight size={18} aria-hidden="true" className="shrink-0 text-muted transition-transform duration-200 ease-out-soft group-hover:translate-x-1 group-hover:text-accent" /></Link>
+          <p className="mt-1.5 flex flex-wrap gap-x-3 text-[0.9375rem] text-muted">{d.topics.slice(0, 5).map((x) => <Link key={x.slug} href={`/explore/${d.slug}/${x.slug}`} className="inline-flex min-h-8 items-center hover:text-text">{x.label}</Link>)}</p>
+        </li>))}</ul>
+      <Suspense fallback={<Section title="Sold by the most stores" className="mt-16"><CardGridSkeleton n={4} /></Section>}><Widely /></Suspense>
     </>
   );
 }
-async function Grid({ q, slug }: { q: string; slug: string }) {
-  const v = await getViewer(), r = await search({ q, market: await getMarket(), includeUsed: v?.profile.includeUsed });
-  const cards = r.cards.filter((c) => c.category === slug || !c.category).map((c) => ({ ...c, relation: "exact" as const })), bad = r.asked.find((a) => !a.ok);
-  if (!cards.length) return bad ? <Notice tone="warn">{bad.message}</Notice> : <EmptyState title="Nothing to show here yet"><p>No connected store lists products in this category for your country.</p></EmptyState>;
-  return <CardGrid cards={cards.slice(0, 24)} />;
+async function Widely() {
+  const market = await getMarket(), ids = await widelySold(market, undefined, 12);
+  if (ids.length < 4) return null;
+  await refreshProducts(ids, market);
+  const cards = (await getCards(ids, market)).filter((c) => c.price);
+  return cards.length < 4 ? null : <Section title="Sold by the most stores" aside="From what we've checked in the last few days" className="mt-16"><CardRow cards={cards} /></Section>;
 }

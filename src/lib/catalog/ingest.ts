@@ -6,7 +6,7 @@ import { MARKETS, type Market, type SourceOffer, type SourceProduct } from "../s
 import { colourClash, brandFrom, conflict, normalizeGtin, partKey, variantKey, variantLabel } from "./match";
 import { findRegular, setAside } from "../intel/verify";
 import { copyWords } from "../trust/assess";
-import { categoryOf } from "./query";
+import { departmentOf } from "./departments";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -26,7 +26,9 @@ const MIN_PRICE = 100;
 const placeholder = (cents: number) => cents < MIN_PRICE || (cents >= 5_000_000 && /^(\d)\1+$/.test(String(Math.floor(cents / 100))));
 
 /** Saves what a source returned and gives back our product ids, in the same order. */
-export async function ingest(source: string, market: Market, list: SourceProduct[]): Promise<string[]> {
+export type Shelf = { department: string; categoryId?: string };
+/** `shelf` is where the source found these: we asked it for one category, so everything it returned belongs there. */
+export async function ingest(source: string, market: Market, list: SourceProduct[], shelf?: Shelf): Promise<string[]> {
   const currency = MARKETS[market].currency;
   const usable = list
     .map((p) => ({ ...p, offers: p.offers.filter((o) => o.currency === currency && !placeholder(o.price)) }))
@@ -46,7 +48,7 @@ export async function ingest(source: string, market: Market, list: SourceProduct
   // Groups the source already made go first, so lone listings have something to join.
   const ids = new Map<SourceProduct, string>();
   for (const pass of [usable.filter((p) => !isLone(p)), usable.filter(isLone)])
-    await mapLimit(pass, 5, async (p) => { ids.set(p, await db.transaction((tx) => saveProduct(tx, source, market, p, retailerId))); });
+    await mapLimit(pass, 5, async (p) => { ids.set(p, await db.transaction((tx) => saveProduct(tx, source, market, p, retailerId, shelf))); });
   return [...new Set(usable.map((p) => ids.get(p)!))];
 }
 
@@ -54,11 +56,11 @@ export async function ingest(source: string, market: Market, list: SourceProduct
 const oneVersion = (p: SourceProduct) => new Set(p.offers.map((o) => variantKey(o.options))).size === 1 && (p.optionValues ?? []).every((o) => o.values.length < 2);
 const isLone = (p: SourceProduct) => oneVersion(p) && new Set(p.offers.map((o) => o.retailer.domain)).size === 1;
 
-async function saveProduct(tx: Tx, source: string, market: Market, p: SourceProduct, retailerId: Map<string, string>): Promise<string> {
+async function saveProduct(tx: Tx, source: string, market: Market, p: SourceProduct, retailerId: Map<string, string>, shelf?: Shelf): Promise<string> {
   // Two requests can discover the same product at once; the lock stops them creating it twice.
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`${source}:${p.externalId}`}, 0))`);
   const now = new Date();
-  const [known] = await tx.select({ id: t.productSources.productId, variantId: t.productSources.variantId }).from(t.productSources)
+  const [known] = await tx.select({ id: t.productSources.productId, variantId: t.productSources.variantId, category: t.products.category, categoryId: t.products.categoryId }).from(t.productSources).innerJoin(t.products, eq(t.products.id, t.productSources.productId))
     .where(and(eq(t.productSources.source, source), eq(t.productSources.externalId, p.externalId)));
   let productId = known?.id;
   let joinedVariant = known?.variantId ?? undefined;
@@ -69,9 +71,12 @@ async function saveProduct(tx: Tx, source: string, market: Market, p: SourceProd
     const hit = await findByIdentifier(tx, p.offers[0], p.title, part);
     if (hit) { productId = hit.productId; joinedVariant = hit.variantId; }
   }
+  // The narrowest category a source ever filed it under wins over a wider one, and either wins over a guess from the title.
+  const told = shelf?.categoryId && !(known?.categoryId ?? "").startsWith(shelf.categoryId) ? { category: shelf.department, categoryId: shelf.categoryId }
+    : known?.categoryId ? { category: known.category, categoryId: known.categoryId } : { category: departmentOf(`${p.title} ${p.category ?? ""}`) ?? shelf?.department ?? null, categoryId: null };
   const meta = {
+    ...told,
     title: p.title.slice(0, 300), brand: p.brand ?? brandFrom(p.title), model: p.model,
-    category: categoryOf(`${p.title} ${p.category ?? ""}`) ?? null,
     description: p.description, imageUrl: p.imageUrl, specs: p.specs, features: p.features,
     ratingValue: p.rating?.value ?? null, ratingCount: p.rating?.count ?? null, updatedAt: now,
   };

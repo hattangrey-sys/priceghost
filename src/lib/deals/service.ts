@@ -1,6 +1,7 @@
 import "server-only";
 import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { db, schema as t } from "@/db";
+import { DEPARTMENTS, departmentBySlug, TOPICS, topicKey, type Topic } from "../catalog/departments";
 import { mapLimit } from "../catalog/ingest";
 import { getCards, refreshProducts, search, type Offer, type ProductCard } from "../catalog/service";
 import { gatherOffers, loadCoupons, type CouponView } from "../coupons/service";
@@ -25,7 +26,7 @@ export type DealsResult = {
   abroad: ProductCard[];
   /** Codes that worked in a store's cart for something we looked at. */
   coupons: { coupon: CouponView; card: ProductCard; shop: string }[];
-  scanned: number; stores: number; misses: [Miss, number][]; problem: string | null;
+  scanned: number; stores: number; misses: [Miss, number][]; /** Brands several stores here sell. */ makers: string[]; problem: string | null;
 };
 const CHECKS = 16;
 
@@ -35,10 +36,17 @@ function distinct(cards: ProductCard[]): ProductCard[] {
   return cards.filter((c) => { const k = `${c.best?.retailer.id}:${c.best?.price}:${(c.brand ?? "").toLowerCase()}`, u = c.best?.url.split("?")[0] ?? c.id; if (seen.has(k) || seen.has(u)) return false; seen.add(k); seen.add(u); return true; });
 }
 
-export async function findDeals(market: Market, queries: string[], opts: { limit?: number; region?: Region; quick?: boolean } = {}): Promise<DealsResult> {
-  const region = opts.region ?? regionOf(market, DEFAULT_REGION[market]);
-  const results = await mapLimit(queries, 4, (q) => search({ q, market }));
+/** Compares everything one kind of product turns up, and works out which are really cheap. */
+export async function findDeals(market: Market, queries: (string | Topic)[], opts: { limit?: number; region?: Region; quick?: boolean; background?: boolean; expand?: number } = {}): Promise<DealsResult> {
+  const more = { pages: 2, expand: opts.expand ?? 40, background: opts.background };
+  const results = await mapLimit(queries, 4, (q) => (typeof q === "string" ? search({ q, market }) : search({ q: q.query, topic: q, market, ...more })));
+  const failed = results.flatMap((r) => r.asked).filter((a) => !a.ok);
   const all = [...new Map(results.flatMap((r) => r.cards).map((c) => [c.id, c])).values()];
+  return assess(market, all, { ...opts, problem: all.length === 0 ? failed[0]?.message ?? (liveSources().length ? null : "No price source is connected yet.") : null });
+}
+
+async function assess(market: Market, all: ProductCard[], opts: { limit?: number; region?: Region; quick?: boolean; problem?: string | null } = {}): Promise<DealsResult> {
+  const region = opts.region ?? regionOf(market, DEFAULT_REGION[market]);
   const misses = new Map<Miss, number>(), miss = (w: Miss) => misses.set(w, (misses.get(w) ?? 0) + 1);
   const likely: ProductCard[] = [], abroad: ProductCard[] = [];
   for (const c of all) { const v = judgeCard(c, "listing"); if (v.ok) likely.push(c); else { miss(v.why); if (v.why === "abroad" || v.why === "origin") abroad.push({ ...c, relation: "exact" }); } }
@@ -58,12 +66,83 @@ export async function findDeals(market: Market, queries: string[], opts: { limit
   }
   deals.sort((a, b) => b.rank - a.rank); unconfirmed.sort((a, b) => b.rank - a.rank);
   if (!opts.quick) await remember(market, [...deals.map((d) => ({ d, ok: true })), ...unconfirmed.map((d) => ({ d, ok: false }))]);
-  const failed = results.flatMap((r) => r.asked).filter((a) => !a.ok);
   return {
     deals: deals.slice(0, opts.limit ?? 24), unconfirmed: unconfirmed.slice(0, 6), warnings: warningsIn(all), used: usedIn(all), abroad: distinct(abroad).slice(0, 8), coupons: await provenCodes(all, market),
     scanned: all.length, stores: new Set(all.flatMap((c) => c.offers.map((o) => o.retailer.id))).size, misses: [...misses].sort((a, b) => b[1] - a[1]),
-    problem: all.length === 0 ? failed[0]?.message ?? (liveSources().length ? null : "No price source is connected yet.") : null,
+    makers: [...new Set(all.filter((c) => c.brand && c.stores >= 3).sort((a, b) => b.stores - a.stores).map((c) => c.brand!))],
+    problem: opts.problem ?? null,
   };
+}
+
+/* ───────────── Looking through every department, a bit at a time ───────────── */
+/**
+ * Searches one topic for deals and writes down what's worth a second look. Every price is asked for again before it's shown,
+ * so this only decides where to look.
+ */
+export async function scanTopic(market: Market, topic: Topic, opts: { region?: Region; background?: boolean; expand?: number } = {}): Promise<DealsResult> {
+  const key = topicKey(topic), [last] = await db.select().from(t.scans).where(and(eq(t.scans.topic, key), eq(t.scans.market, market)));
+  // Each round also looks at one maker that earlier rounds found widely sold, so the search keeps widening by itself.
+  const maker = last?.brands.length ? last.brands[(last.rounds - 1) % last.brands.length] : null;
+  const d = await findDeals(market, [topic, ...(maker ? [{ ...topic, query: `${maker} ${topic.query}` }] : [])], opts);
+  if (d.problem) return d;
+  const rows = new Map<string, typeof t.finds.$inferInsert>();
+  const put = (c: ProductCard, kind: "deal" | "used" | "abroad" | "warning", rank: number) => { if (!rows.has(c.variantId)) rows.set(c.variantId, { variantId: c.variantId, market, kind, department: topic.dept, topic: key, rank: Math.round(rank), seenAt: new Date() }); };
+  for (const x of [...d.deals, ...d.unconfirmed]) put(x.card, "deal", x.rank);
+  for (const x of d.used) put(x.card, "used", x.percent);
+  for (const x of d.warnings) put(x.card, "warning", 50);
+  for (const x of d.abroad) put(x, "abroad", x.score.status === "scored" ? x.score.score : 0);
+  if (rows.size) await db.insert(t.finds).values([...rows.values()]).onConflictDoUpdate({ target: [t.finds.variantId, t.finds.market], set: { kind: sql`excluded.kind`, rank: sql`excluded.rank`, seenAt: sql`excluded.seen_at` } });
+  const v = { department: topic.dept, products: d.scanned, stores: d.stores, found: d.deals.length + d.unconfirmed.length, misses: Object.fromEntries(d.misses), brands: [...new Set([...(last?.brands ?? []), ...d.makers])].slice(0, 24), rounds: (last?.rounds ?? 0) + 1, scannedAt: new Date() };
+  await db.insert(t.scans).values({ topic: key, market, ...v }).onConflictDoUpdate({ target: [t.scans.topic, t.scans.market], set: v });
+  return d;
+}
+
+/** Every department's first topic, then every second one, so an early round already covers everything. */
+const ROUND = Array.from({ length: Math.max(...DEPARTMENTS.map((d) => d.topics.length)) }, (_, i) => DEPARTMENTS.map((d) => d.topics[i])).flat().filter((x): x is Topic => !!x);
+/** What to look at next: topics never looked at, then the longest ago, with ones that had deals coming round sooner. */
+export async function dueTopics(market: Market, n: number, dept?: string): Promise<Topic[]> {
+  const seen = new Map((await db.select().from(t.scans).where(eq(t.scans.market, market))).map((r) => [r.topic, r]));
+  const wait = (x: Topic) => { const r = seen.get(topicKey(x)); return r ? (Date.now() - r.scannedAt.getTime()) * (1 + Math.min(3, r.found)) : Infinity; };
+  return ROUND.filter((x) => (!dept || x.dept === dept) && wait(x) > 3600e3).map((x, i) => ({ x, i, w: wait(x) })).sort((a, b) => (a.w === b.w ? a.i - b.i : b.w - a.w)).slice(0, n).map((r) => r.x);
+}
+export async function scanNext(market: Market, opts: { max?: number; ms?: number; dept?: string; region?: Region } = {}): Promise<Record<string, number>> {
+  const until = Date.now() + (opts.ms ?? 45_000), out: Record<string, number> = {};
+  for (const topic of await dueTopics(market, opts.max ?? 6, opts.dept)) {
+    if (Date.now() > until) break;
+    const d = await scanTopic(market, topic, { region: opts.region, background: true }).catch((e) => { console.error("[scan]", topicKey(topic), e); return null; });
+    if (!d || d.problem) break; // our source is busy or down, so leave it alone for now
+    out[topicKey(topic)] = d.deals.length + d.unconfirmed.length;
+  }
+  return out;
+}
+
+export type Shown = DealsResult & { topics: number; allTopics: number; oldest: string | null };
+/** What the Deals pages show: everything the scans picked out for these departments, priced and checked again now. */
+export async function loadDeals(market: Market, depts: string[], opts: { limit?: number; region?: Region } = {}): Promise<Shown> {
+  const inDept = depts.length ? depts : DEPARTMENTS.map((d) => d.slug);
+  const scanned = () => db.select().from(t.scans).where(and(eq(t.scans.market, market), inArray(t.scans.department, inDept), sql`${t.scans.scannedAt} > now() - interval '3 days'`));
+  let done = await scanned(), problem: string | null = null;
+  // Nobody has looked here yet, so look now rather than show an empty page.
+  if (!done.length) {
+    const first = depts.length === 1 ? departmentBySlug(depts[0])!.topics.slice(0, 2) : ROUND.filter((x) => inDept.includes(x.dept)).slice(0, 3);
+    problem = (await mapLimit(first, 4, (x) => scanTopic(market, x, { region: opts.region, background: true, expand: 15 }))).find((r) => r.problem)?.problem ?? null;
+    done = await scanned();
+  }
+  const pick = (kind: "deal" | "used" | "abroad" | "warning", n: number) => db.select({ v: t.finds.variantId, p: t.productVariants.productId }).from(t.finds).innerJoin(t.productVariants, eq(t.productVariants.id, t.finds.variantId))
+    .where(and(eq(t.finds.market, market), eq(t.finds.kind, kind), inArray(t.finds.department, inDept), sql`${t.finds.seenAt} > now() - interval '3 days'`)).orderBy(sql`${t.finds.rank} desc, ${t.finds.seenAt} desc`).limit(n);
+  const rows = (await Promise.all([pick("deal", 20), pick("used", 5), pick("abroad", 4), pick("warning", 4)])).flat();
+  const products = [...new Set(rows.map((r) => r.p))], variantIds = rows.map((r) => r.v);
+  const stale = await refreshProducts(products, market, variantIds);
+  const cards = await getCards(products, market, { variantIds, region: opts.region?.code });
+  const d = await assess(market, cards, { ...opts, problem: cards.length ? null : problem ?? (liveSources().length ? null : "No price source is connected yet.") });
+  // Anything that has gone back to its usual price gives up its place.
+  const still = new Set([...d.deals, ...d.unconfirmed].map((x) => x.card.variantId)), gone = cards.filter((c) => c.price != null && !still.has(c.variantId)).map((c) => c.variantId);
+  if (gone.length) await db.delete(t.finds).where(and(eq(t.finds.market, market), eq(t.finds.kind, "deal"), inArray(t.finds.variantId, gone)));
+  const misses = new Map<Miss, number>();
+  for (const s of done) for (const [k, n] of Object.entries(s.misses)) misses.set(k as Miss, (misses.get(k as Miss) ?? 0) + n);
+  return { ...d, problem: d.problem ?? (stale && !d.deals.length && !d.unconfirmed.length && cards.every((c) => !c.price) && cards.length ? stale : null),
+    scanned: done.reduce((n, s) => n + s.products, 0), stores: Math.max(d.stores, ...done.map((s) => s.stores)), misses: [...misses].sort((a, b) => b[1] - a[1]),
+    topics: done.length, allTopics: TOPICS.filter((x) => inDept.includes(x.dept)).length, oldest: done.length ? new Date(Math.min(...done.map((s) => s.scannedAt.getTime()))).toISOString() : null };
 }
 
 function warningsIn(cards: ProductCard[]): DealsResult["warnings"] {
@@ -135,4 +214,12 @@ export async function recheckDeals(limit = 40): Promise<{ checked: number; still
 export async function hunt(cards: ProductCard[], market: Market, region: Region, max = 8): Promise<number> {
   const seen = new Set<string>(), list = cards.filter((c) => c.best && hasStoreEndpoint(c.best.source) && c.best.seller.origin === "domestic" && !c.best.suspicious && !seen.has(c.best.retailer.id) && seen.add(c.best.retailer.id)).slice(0, max);
   return gatherOffers(list.map((c) => ({ offer: c.best!, variantId: c.variantId })), market, region);
+}
+
+/** Brands the scans found several stores selling, with the kind of product to look under. */
+export async function makersIn(market: Market, dept: string, limit = 14): Promise<{ brand: string; words: string }[]> {
+  const rows = await db.select({ topic: t.scans.topic, brands: t.scans.brands }).from(t.scans).where(and(eq(t.scans.market, market), eq(t.scans.department, dept)));
+  const words = new Map(TOPICS.map((x) => [topicKey(x), x.query])), out = new Map<string, string>();
+  for (let i = 0; i < 24; i++) for (const r of rows) if (r.brands[i] && !out.has(r.brands[i]) && words.has(r.topic)) out.set(r.brands[i], words.get(r.topic)!);
+  return [...out].slice(0, limit).map(([brand, w]) => ({ brand, words: w }));
 }

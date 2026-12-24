@@ -94,7 +94,10 @@ export const products = pgTable("products", {
   title: text("title").notNull(),
   brand: text("brand"),
   model: text("model"),
+  /** Our department. */
   category: text("category"),
+  /** Shopify taxonomy id, when we found the product by browsing that category. Never guessed from the title. */
+  categoryId: text("category_id"),
   description: text("description"),
   imageUrl: text("image_url"),
   specs: jsonb("specs").$type<Spec[]>().notNull().default([]),
@@ -491,6 +494,33 @@ export const deals = pgTable("deals", {
   foundAt: ts("found_at").notNull().defaultNow(),
   verifiedAt: ts("verified_at"),
 }, (t) => [uniqueIndex("deal_uq").on(t.variantId, t.retailerId, t.market), index("deal_status_idx").on(t.market, t.status, t.verifiedAt)]);
+/**
+ * Products a scan thought worth a second look, and why. The Deals pages price these again before showing anything, so a
+ * deal found this morning can be shown tonight if it still holds. No prices are kept here.
+ */
+export const finds = pgTable("finds", {
+  variantId: uuid("variant_id").notNull().references(() => productVariants.id, { onDelete: "cascade" }),
+  market: text("market").notNull(),
+  kind: text("kind").$type<"deal" | "used" | "abroad" | "warning">().notNull(),
+  department: text("department").notNull(),
+  topic: text("topic").notNull(),
+  rank: smallint("rank").notNull().default(0),
+  seenAt: ts("seen_at").notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.variantId, t.market] }), index("find_dept_idx").on(t.market, t.department, t.kind, t.rank)]);
+/** When each topic was last searched for deals, and what became of what we compared. */
+export const scans = pgTable("scans", {
+  topic: text("topic").notNull(),
+  market: text("market").notNull(),
+  department: text("department").notNull(),
+  products: integer("products").notNull(),
+  stores: integer("stores").notNull(),
+  found: smallint("found").notNull(),
+  misses: jsonb("misses").$type<Record<string, number>>().notNull().default({}),
+  /** Makers whose products several stores sold here. Later rounds search for these by name. */
+  brands: text("brands").array().notNull().default(sql`'{}'::text[]`),
+  rounds: integer("rounds").notNull().default(1),
+  scannedAt: ts("scanned_at").notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.topic, t.market] }), index("scan_dept_idx").on(t.market, t.department, t.scannedAt)]);
 export const dealChecks = pgTable("deal_checks", {
   id: uuid("id").primaryKey().defaultRandom(),
   dealId: uuid("deal_id").notNull().references(() => deals.id, { onDelete: "cascade" }),

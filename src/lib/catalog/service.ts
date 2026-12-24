@@ -14,9 +14,12 @@ import { DEFAULT_REGION } from "../pricing";
 import { TRUST_RULES } from "../trust/assess";
 import { viewSeller, type SellerView } from "../trust/service";
 import { MARKETS, SourceError, type Condition, type Market, type SourceProduct } from "../sources/types";
-import { completed, ingest, mapLimit, markComplete } from "./ingest";
-import { brandFrom, modelTokens, normalizeGtin, relateToQuery, tokens, type Relation } from "./match";
+import type { Topic } from "./departments";
+import { completed, ingest, mapLimit, markComplete, type Shelf } from "./ingest";
+import { modelTokens, namedBrand, normalizeGtin, relateToQuery, tokens, type Relation } from "./match";
 import { parsePastedUrl, parseQuery, type ParsedQuery, type SortKey } from "./query";
+import { unitPrice } from "./facts";
+import { findTopic, phrase } from "./taxonomy";
 
 /* ───────────── Shapes the UI uses ───────────── */
 export type Offer = {
@@ -34,12 +37,14 @@ export type Offer = {
 /** What it normally costs. "regular" is proven by several stores, "typical" is the middle of what stores ask today. */
 export type Usual = { price: number; kind: "regular" | "typical" };
 export type ProductCard = {
-  id: string; variantId: string; variantLabel: string; title: string; brand: string | null; category: string | null; imageUrl: string | null;
+  id: string; variantId: string; variantLabel: string; title: string; brand: string | null; category: string | null; categoryId: string | null; imageUrl: string | null;
   rating: { value: number; count: number } | null; price: number | null; shipping: number | null; listPrice: number | null; currency: string;
   stores: number; retailer: string | null; condition: Condition | null; verifiedAt: string | null; inStock: boolean;
   score: GhostScore; verdict: string; claim: ClaimCheck | null; marketMedian: number | null; split: boolean; value: number | null;
   relation: Relation; usedFrom: number | null; specs: { name: string; value: string }[]; features: string[]; aiAllowed: boolean;
   best: Offer | null; usual: Usual | null; regular: RegularPrice | null; lowestSeen: number | null; offers: Offer[];
+  /** Price for 100 g, 100 ml or one, where the store states the amount. */
+  unit: { price: number; per: string } | null;
 };
 export type VariantView = {
   id: string; label: string; options: { name: string; label: string }[]; offers: Offer[]; best: Offer | null; cheapest: Offer | null;
@@ -49,7 +54,7 @@ export type VariantView = {
   passedOver: { offer: Offer; why: "abroad" | "origin" | "seller" } | null;
 };
 export type ProductView = {
-  id: string; title: string; brand: string | null; model: string | null; category: string | null; description: string | null; imageUrl: string | null;
+  id: string; title: string; brand: string | null; model: string | null; category: string | null; categoryId: string | null; description: string | null; imageUrl: string | null;
   specs: { name: string; value: string }[]; features: string[]; rating: { value: number; count: number } | null;
   variants: { id: string; label: string; options: { name: string; label: string }[]; from: number | null; stores: number }[]; variant: VariantView; currency: string;
   historyAllowed: boolean; refreshError: string | null; aiAllowed: boolean;
@@ -260,7 +265,7 @@ export async function getProduct(id: string, market: Market, opts: { variantId?:
   const j = judge(by.get(chosen.v.id) ?? [], history, opts);
   const sources = await db.select({ s: t.productSources.source }).from(t.productSources).where(eq(t.productSources.productId, id));
   return {
-    id, title: fresh.title, brand: fresh.brand, model: fresh.model, category: fresh.category, description: fresh.description, imageUrl: (chosen.v.options.length && j.best?.imageUrl) || fresh.imageUrl, specs: fresh.specs, features: fresh.features,
+    id, title: fresh.title, brand: fresh.brand, model: fresh.model, category: fresh.category, categoryId: fresh.categoryId, description: fresh.description, imageUrl: (chosen.v.options.length && j.best?.imageUrl) || fresh.imageUrl, specs: fresh.specs, features: fresh.features,
     rating: fresh.ratingValue && fresh.ratingCount ? { value: fresh.ratingValue, count: fresh.ratingCount } : null,
     variants: live.filter((x) => x.stores > 0 || x.v.id === chosen.v.id || (x.v.options.length > 0 && sources.some((s) => sourceById(s.s)?.detail))).map((x) => ({ id: x.v.id, label: x.v.label, options: x.v.options, from: x.from, stores: x.stores })).sort((a, b) => a.label.localeCompare(b.label, "en", { numeric: true })),
     variant: { id: chosen.v.id, label: chosen.v.label, options: chosen.v.options, offers: j.offers, best: j.best, cheapest: j.cheapest, score: j.score, verdict: j.verdict, history, stats: j.stats, marketMedian: j.marketMedian, split: j.split, usual: j.usual, regular: j.regular, passedOver: j.passedOver },
@@ -269,7 +274,7 @@ export async function getProduct(id: string, market: Market, opts: { variantId?:
 }
 
 /* ───────────── Cards ───────────── */
-export async function getCards(productIds: string[], market: Market, opts: { query?: string; includeUsed?: boolean; condition?: Condition; variantIds?: string[]; region?: string } = {}): Promise<ProductCard[]> {
+export async function getCards(productIds: string[], market: Market, opts: { query?: string; prefer?: string; includeUsed?: boolean; condition?: Condition; variantIds?: string[]; region?: string } = {}): Promise<ProductCard[]> {
   if (!productIds.length) return [];
   const [ps, vs, ls] = await Promise.all([
     db.select().from(t.products).where(inArray(t.products.id, productIds)),
@@ -278,7 +283,7 @@ export async function getCards(productIds: string[], market: Market, opts: { que
   ]);
   const byVariant = Map.groupBy(ls, (l) => l.variantId);
   const byProduct = Map.groupBy(vs, (v) => v.productId);
-  const want = new Set(opts.query ? tokens(opts.query) : []);
+  const want = new Set(tokens(`${opts.query ?? ""} ${opts.prefer ?? ""}`));
   const picks: { p: (typeof ps)[number]; v: VariantRow }[] = [];
   for (const p of ps) {
     const options = byProduct.get(p.id) ?? [];
@@ -299,13 +304,14 @@ export async function getCards(productIds: string[], market: Market, opts: { que
     if (opts.condition) rows = rows.filter((r) => r.condition === opts.condition);
     const j = judge(rows, hist.get(v.id) ?? [], { includeUsed: opts.includeUsed || (!!opts.condition && opts.condition !== "new") });
     return {
-      id: p.id, variantId: v.id, variantLabel: v.label, title: p.title, brand: p.brand, category: p.category, imageUrl: (v.options.length && j.best?.imageUrl) || p.imageUrl,
+      id: p.id, variantId: v.id, variantLabel: v.label, title: p.title, brand: p.brand, category: p.category, categoryId: p.categoryId, imageUrl: (v.options.length && j.best?.imageUrl) || p.imageUrl,
       rating: p.ratingValue && p.ratingCount ? { value: p.ratingValue, count: p.ratingCount } : null,
       price: j.best?.price ?? null, shipping: j.best?.shipping ?? null, listPrice: j.best?.listPrice ?? null, currency: MARKETS[market].currency,
       stores: j.stores, retailer: j.best?.retailer.name ?? null, condition: j.best?.condition ?? null, verifiedAt: j.best?.verifiedAt ?? null, inStock: !!j.best,
       score: j.score, verdict: j.verdict, claim: j.best?.claim ?? null, marketMedian: j.marketMedian, split: !!j.split, value: null,
       relation: opts.query ? relateToQuery(opts.query, `${p.title} ${p.brand ?? ""} ${v.label === "Standard" ? "" : v.label}`).relation : "exact", usedFrom: j.best ? null : j.cheapest?.price ?? null, specs: p.specs, features: p.features,
       aiAllowed: rows.every((r) => policy(r.source).ai), best: j.best, usual: j.usual, regular: j.regular, lowestSeen: j.stats && j.stats.days >= 14 ? j.stats.low : null, offers: j.offers,
+      unit: j.best?.price ? unitPrice({ title: p.title, variantLabel: v.label, category: p.category, categoryId: p.categoryId }, j.best.price) : null,
     };
   });
   const mid = median(cards.filter((c) => c.price && c.relation !== "accessory").map((c) => c.price!));
@@ -318,10 +324,12 @@ export type Filters = { min?: number; max?: number; brand?: string[]; store?: st
 export type SearchResult = {
   parsed: ParsedQuery; mode: "text" | "url" | "barcode" | "image"; cards: ProductCard[]; accessories: number; facets: { brands: [string, number][]; stores: [string, number][] };
   asked: { source: string; ok: boolean; message?: string }[]; notice?: string; sort: SortKey;
+  /** The kind of product the words named, if we could narrow the search to it. */
+  topic: Topic | null;
 };
 type Cached = { asked: SearchResult["asked"]; direct?: boolean };
 
-export async function search(input: { q: string; market: Market; sort?: SortKey; filters?: Filters; image?: { mediaType: string; base64: string }; includeUsed?: boolean }): Promise<SearchResult> {
+export async function search(input: { q: string; market: Market; sort?: SortKey; filters?: Filters; image?: { mediaType: string; base64: string }; includeUsed?: boolean; topic?: Topic; attributes?: ParsedQuery["attributes"]; pages?: number; expand?: number; background?: boolean }): Promise<SearchResult> {
   const { market, filters = {} } = input;
   const url = input.image ? null : parsePastedUrl(input.q);
   const gtin = input.image || url ? null : normalizeGtin(input.q);
@@ -330,19 +338,23 @@ export async function search(input: { q: string; market: Market; sort?: SortKey;
   const min = filters.min ?? parsed.minPrice, max = filters.max ?? parsed.maxPrice;
   const condition = filters.condition ?? parsed.condition;
   const sort = input.sort ?? parsed.sort ?? "relevant";
+  // A model number already says exactly what someone wants, and stores do misfile things, so those searches stay open.
+  const topic = input.topic ?? (mode === "text" && !modelTokens(parsed.terms).length ? findTopic(parsed.head ?? parsed.terms) : null);
+  const attributes = input.attributes ?? parsed.attributes, prefer = attributes?.filter((a) => a.name !== "Target gender").flatMap((a) => a.values).join(" ");
+  const size = attributes?.find((a) => a.name === "Size")?.values;
 
-  const key = createHash("sha256").update(JSON.stringify([mode, url?.url, gtin, parsed.terms.toLowerCase(), min, max, market, input.image?.base64.length ? createHash("sha256").update(input.image.base64).digest("hex") : null])).digest("hex");
+  const key = createHash("sha256").update(JSON.stringify([mode, url?.url, gtin, parsed.terms.toLowerCase(), min, max, market, input.image?.base64.length ? createHash("sha256").update(input.image.base64).digest("hex") : null, topic?.id, attributes, condition, input.pages, input.expand, input.background])).digest("hex");
   const [hit] = await db.select().from(t.searchCache).where(and(eq(t.searchCache.key, key), gte(t.searchCache.expiresAt, new Date())));
   let ids: string[], asked: SearchResult["asked"], notice: string | undefined, direct = false; // direct: a source recognised the link itself
   if (hit) { ids = hit.productIds; asked = (hit.meta as unknown as Cached).asked; direct = !!(hit.meta as unknown as Cached).direct; }
   else {
     const live = liveSources();
     asked = [];
-    const run = async (fn: (s: (typeof live)[number]) => Promise<SourceProduct[]> | undefined) => {
+    const run = async (fn: (s: (typeof live)[number]) => Promise<SourceProduct[]> | undefined, shelf?: Shelf) => {
       const results = await Promise.all(live.map(async (s) => {
         const job = fn(s);
         if (!job) return [];
-        try { const r = await job; asked.push({ source: s.label, ok: true }); return await ingest(s.id, market, r); }
+        try { const r = await job; asked.push({ source: s.label, ok: true }); return await ingest(s.id, market, r, shelf); }
         catch (e) { asked.push({ source: s.label, ok: false, message: describe(e) }); return []; }
       }));
       return results.flat();
@@ -355,7 +367,12 @@ export async function search(input: { q: string; market: Market; sort?: SortKey;
       ids = [...ids, ...(await run((s) => s.byGtin?.(gtin!, market)))];
     }
     if (mode === "text" || mode === "image" || (mode === "url" && !ids.length && url!.hint))
-      ids = await run((s) => s.search?.({ query: mode === "image" ? parsed.terms : parsed.terms, market, minPrice: min, maxPrice: max, image: input.image, limit: 30 }));
+    {
+      const ask = { query: input.topic && !parsed.terms ? input.topic.query : parsed.terms, market, minPrice: min, maxPrice: max, image: input.image, limit: 30, pages: input.pages, expand: input.expand, background: input.background, condition };
+      ids = await run((s) => s.search?.({ ...ask, category: topic?.id, attributes }), topic ? { department: topic.dept, categoryId: topic.id } : undefined);
+      // Too narrow, or stores filed them elsewhere. Someone browsing a category asked for that category, so that stays as it is.
+      if (!input.topic && (topic?.id || attributes) && ids.length < 4 && asked.some((a) => a.ok)) ids.push(...(await run((s) => s.search?.(ask))));
+    }
     if (mode !== "image" && !direct && parsed.terms) ids.push(...(await localFeedMatches(parsed.terms, market)));
     ids = [...new Set(ids)];
     const ok = asked.some((a) => a.ok);
@@ -364,13 +381,19 @@ export async function search(input: { q: string; market: Market; sort?: SortKey;
   }
   if (mode === "url" && !direct) notice = url!.hint ? `We read the product name from your ${url!.host} link. Check that the match below is the same item.` : `We couldn't read a product name from that ${url!.host} link. Try typing the product's name.`;
 
+  // Once a search is narrowed to sneakers, "Nike" is what's left to match: a title needn't say "sneakers".
+  const said = topic?.id ? without(parsed.terms, topic, prefer) : parsed.terms;
   const linked = direct ? await variantOfLink(url!.url, ids, market) : undefined;
-  let all = await getCards(ids, market, { variantIds: linked ? [linked] : undefined, query: mode === "text" || (mode === "url" && !direct && url!.hint) ? parsed.terms : undefined, includeUsed: input.includeUsed, condition });
+  let all = await getCards(ids, market, { variantIds: linked ? [linked] : undefined, query: input.topic ? undefined : mode === "text" || (mode === "url" && !direct && url!.hint) ? said || undefined : undefined, prefer, includeUsed: input.includeUsed, condition });
   // Asked about nonsense, a catalogue still returns bestsellers. If nothing shares a word with the search, nothing was found.
-  const unrelated = mode === "text" && all.length > 0 && all.every((c) => relateToQuery(parsed.terms, `${c.title} ${c.brand ?? ""} ${c.variantLabel}`).coverage === 0);
-  const named = modelTokens(parsed.terms).length > 0 || /\b\d+\b/.test(parsed.terms) || !!brandFrom(parsed.terms);
-  if (mode === "text" && named) all = all.filter((c) => relateToQuery(parsed.terms, `${c.title} ${c.brand ?? ""} ${c.variantLabel}`).coverage > 0);
-  let cards = unrelated ? [] : all.filter((c) => c.price != null || c.usedFrom != null || !filters.stock);
+  const typed = mode === "text" && !input.topic && !!said;
+  const unrelated = typed && all.length > 0 && all.every((c) => relateToQuery(said, `${c.title} ${c.brand ?? ""} ${c.variantLabel}`).coverage === 0);
+  const named = !input.topic && !!said && (modelTokens(said).length > 0 || /\b\d+\b/.test(said) || !!namedBrand(said));
+  if (typed && named) all = all.filter((c) => relateToQuery(said, `${c.title} ${c.brand ?? ""} ${c.variantLabel}`).coverage > 0);
+  let cards = unrelated && !topic?.id ? [] : all.filter((c) => c.price != null || c.usedFrom != null || !filters.stock);
+  // A size someone asked for has to be the size on the card, or the price isn't for them.
+  if (size) cards = cards.filter((c) => size.some((v) => tokens(c.variantLabel).includes(v.toLowerCase())));
+  if (topic?.id) cards = cards.map((c) => (c.relation === "accessory" ? { ...c, relation: "exact" as const } : c));
   const wantsAccessory = cards.length > 0 && cards.every((c) => c.relation === "accessory");
   const accessories = wantsAccessory ? 0 : cards.filter((c) => c.relation === "accessory").length;
   if (!wantsAccessory) cards = cards.filter((c) => c.relation !== "accessory");
@@ -389,7 +412,13 @@ export async function search(input: { q: string; market: Market; sort?: SortKey;
   // "Similar, not the exact item" only means something when an exact item was named.
   if (!named) cards = cards.map((c) => (c.relation === "similar" ? { ...c, relation: "exact" as const } : c));
   cards = sortCards(cards, sort);
-  return { parsed: { ...parsed, minPrice: min, maxPrice: max, condition: condition === "unknown" ? undefined : condition }, mode, cards, accessories, facets, asked, notice, sort };
+  return { parsed: { ...parsed, minPrice: min, maxPrice: max, condition: condition === "unknown" ? undefined : condition }, mode, cards, accessories, facets, asked, notice, sort, topic };
+}
+
+/** What someone typed, minus the kind of product and the options we already filtered by. */
+function without(terms: string, topic: Topic, options = ""): string {
+  const drop = new Set(`${phrase(topic.label)} ${phrase(topic.query)} ${phrase(options)}`.split(" "));
+  return tokens(terms).filter((w) => !drop.has(phrase(w)) && !/^(men|women|mens|womens|ladies|size|gaming)$/.test(w)).join(" ");
 }
 
 /** The colour or size a pasted link was for. */
@@ -409,7 +438,7 @@ export function sortCards(cards: ProductCard[], sort: SortKey): ProductCard[] {
   const by: Record<SortKey, (a: ProductCard, b: ProductCard) => number> = {
     relevant: (a, b) => rel(a) - rel(b) || Number(b.price != null) - Number(a.price != null),
     total: (a, b) => rel(a) - rel(b) || total(a) - total(b), rated: (a, b) => bayes(b) - bayes(a),
-    value: (a, b) => (b.value ?? -1) - (a.value ?? -1), discount: (a, b) => disc(b) - disc(a),
+    value: (a, b) => (b.value ?? -1) - (a.value ?? -1), discount: (a, b) => disc(b) - disc(a), stores: (a, b) => b.stores - a.stores || (b.rating?.count ?? 0) - (a.rating?.count ?? 0),
   };
   return [...cards].sort(by[sort]);
 }
@@ -441,5 +470,18 @@ export async function trendingProductIds(limit = 8): Promise<string[]> {
   const rows = await db.select({ id: t.productViews.productId, n: sql<number>`count(*)::int` }).from(t.productViews)
     .where(gte(t.productViews.viewedAt, new Date(Date.now() - 7 * 864e5))).groupBy(t.productViews.productId).having(sql`count(*) >= 3`).orderBy(desc(sql`count(*)`)).limit(limit);
   return rows.map((r) => r.id);
+}
+/**
+ * What the most stores sell right now, from what searches and scans have turned up. It says how widely something is sold,
+ * which we know, and not how many people bought it, which we don't.
+ */
+export async function widelySold(market: Market, dept?: string, limit = 8): Promise<string[]> {
+  const n = sql<number>`count(distinct ${t.listings.retailerId})::int`;
+  const rows = await db.select({ id: t.products.id, brand: t.products.brand, n }).from(t.products).innerJoin(t.productVariants, eq(t.productVariants.productId, t.products.id)).innerJoin(t.listings, eq(t.listings.variantId, t.productVariants.id))
+    .where(and(eq(t.listings.market, market), eq(t.listings.condition, "new"), gte(t.listings.verifiedAt, new Date(Date.now() - 3 * 864e5)), dept ? eq(t.products.category, dept) : undefined))
+    .groupBy(t.products.id, t.products.brand).having(sql`count(distinct ${t.listings.retailerId}) >= 4`).orderBy(desc(n), t.products.id).limit(limit * 6);
+  // Three colours of one maker's best seller would fill the row, so each maker gets two places.
+  const by = new Map<string, number>();
+  return rows.filter((r) => { const k = r.brand?.toLowerCase() ?? r.id, c = by.get(k) ?? 0; by.set(k, c + 1); return c < 2; }).slice(0, limit).map((r) => r.id);
 }
 export { dailyLows };

@@ -7,11 +7,11 @@ import { TRUST_RULES } from "../trust/assess";
  * enough behind it, at a price that is really lower than what the product normally costs, delivery included.
  * One failed test is enough to keep it off the page, and we keep the reason so the page can say what was left out.
  */
-export type Miss = "price" | "evidence" | "disagree" | "suspicious" | "inflated" | "abroad" | "origin" | "seller" | "stock" | "delivery" | "changed" | "unchecked";
+export type Miss = "price" | "evidence" | "disagree" | "suspicious" | "inflated" | "abroad" | "origin" | "seller" | "stock" | "delivery" | "changed" | "unchecked" | "used";
 export const MISS: Record<Miss, string> = {
   price: "cost about what they normally do", evidence: "had too few stores to compare", disagree: "had stores that disagree about the normal price", suspicious: "were so cheap that something looked wrong",
   inflated: "had a \u201cwas\u201d price that doesn't check out", abroad: "were only cheaper from another country", origin: "were from stores we couldn't place in Canada", seller: "were from sellers we know too little about",
-  stock: "were sold out when we asked the store", delivery: "lost their saving to delivery", changed: "cost more in the store's cart than listed", unchecked: "had a store whose cart we couldn't check",
+  used: "are only sold used or refurbished", stock: "were sold out when we asked the store", delivery: "lost their saving to delivery", changed: "cost more in the store's cart than listed", unchecked: "had a store whose cart we couldn't check",
 };
 export type Verdict = { ok: true; saving: number; percent: number } | { ok: false; why: Miss };
 const LEAST = 0.07; // what must be left of the saving once delivery is paid
@@ -19,7 +19,7 @@ const LEAST = 0.07; // what must be left of the saving once delivery is paid
 export function judgeCard(c: ProductCard, stage: "listing" | "confirmed"): Verdict {
   const b = c.best, s = c.score;
   if (c.split) return { ok: false, why: "disagree" };
-  if (s.status !== "scored" || !b?.price) return { ok: false, why: c.stores ? "evidence" : "stock" };
+  if (s.status !== "scored" || !b?.price) return { ok: false, why: c.stores ? "evidence" : c.usedFrom != null || (b && b.condition !== "new" && b.condition !== "unknown") ? "used" : "stock" };
   if (s.tooLow || b.suspicious) return { ok: false, why: "suspicious" };
   if (c.claim?.verdict === "inflated") return { ok: false, why: "inflated" };
   const saved = Math.max(0, ...s.parts.map((p) => p.saving));

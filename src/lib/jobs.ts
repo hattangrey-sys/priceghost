@@ -3,11 +3,10 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db, schema as t } from "@/db";
 import { ingest } from "./catalog/ingest";
-import { CATEGORIES, dealQueries } from "./catalog/query";
 import { getCards, refreshProducts } from "./catalog/service";
 import { importNetworks } from "./coupons/service";
 import { workReports } from "./deals/reports";
-import { findDeals, hunt, recheckDeals } from "./deals/service";
+import { loadDeals, hunt, recheckDeals, scanNext } from "./deals/service";
 import { sendMail } from "./email";
 import { env } from "./env";
 import { track } from "./events";
@@ -17,7 +16,7 @@ import { PLANS, planFromSubscription } from "./plans";
 import { sendPush } from "./push";
 import { rateLimit } from "./ratelimit";
 import { feedProducts, openFeed } from "./sources/feed";
-import { feedConfigs, policy } from "./sources/registry";
+import { feedConfigs, isFixtureMode, policy } from "./sources/registry";
 import type { Market } from "./sources/types";
 import { evaluateWatch } from "./watch";
 
@@ -151,6 +150,7 @@ export const purge = () => record("purge", async () => {
   await db.delete(t.couponReports).where(lt(t.couponReports.createdAt, sql`now() - interval '90 days'`));
   await db.delete(t.dealChecks).where(lt(t.dealChecks.createdAt, sql`now() - interval '90 days'`));
   await db.delete(t.dealReports).where(lt(t.dealReports.createdAt, sql`now() - interval '180 days'`));
+  await db.delete(t.finds).where(lt(t.finds.seenAt, sql`now() - interval '3 days'`));
   await db.delete(t.rateLimits).where(lt(t.rateLimits.resetAt, new Date()));
   await db.delete(t.searchHistory).where(lt(t.searchHistory.createdAt, sql`now() - interval '180 days'`));
   await db.delete(t.events).where(lt(t.events.createdAt, sql`now() - interval '400 days'`));
@@ -160,14 +160,10 @@ export const purge = () => record("purge", async () => {
 });
 
 /** Loads affiliate coupon feeds, looks again at deals and codes we've shown, works through reports, then looks for new deals. */
-export const checkDeals = () => record("check-deals", async () => {
+export const checkDeals = (opts: { ms?: number } = {}) => record("check-deals", async () => {
   const networks = await importNetworks("CA"), reports = await workReports(), rechecked = await recheckDeals();
-  const region = regionOf("CA", DEFAULT_REGION.CA), found: Record<string, number> = {};
-  let codes = 0;
-  for (const c of CATEGORIES) {
-    try { const r = await findDeals("CA", dealQueries([c]), { region }); found[c.slug] = r.deals.length; codes += await hunt([...r.deals, ...r.unconfirmed].map((d) => d.card), "CA", region, 6); }
-    catch (e) { console.error("[deals]", c.slug, e); }
-  }
+  const region = regionOf("CA", DEFAULT_REGION.CA), found = await scanNext("CA", { max: 40, ms: opts.ms ?? 30_000, region });
+  const top = await loadDeals("CA", [], { region }), codes = await hunt([...top.deals, ...top.unconfirmed].map((d) => d.card), "CA", region, 6);
   return { networks, reports, rechecked, found, codes };
 });
 
@@ -193,4 +189,7 @@ export async function housekeeping(): Promise<void> {
   catch (e) { console.error("[cron:check-watches]", e); }
   try { if (process.env.RENDER && (await rateLimit("recheck", 1, 3600)).ok) { await workReports(5); await recheckDeals(12); } }
   catch (e) { console.error("[recheck]", e); }
+  // One topic per visit, at most every half minute, walks through every department in a day or two of ordinary use.
+  try { if (!isFixtureMode() && (await rateLimit("scan", 1, 30)).ok) await scanNext("CA", { max: 1 }); }
+  catch (e) { console.error("[scan]", e); }
 }
